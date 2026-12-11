@@ -13,7 +13,7 @@ use tiny_http::{Header, Method, Response, Server};
 const INDEX: &str = include_str!("../../../ui/index.html");
 const CSS: &str = include_str!("../../../ui/styles.css");
 const JS: &str = include_str!("../../../ui/app.js");
-const ICON: &[u8] = include_bytes!("../../../ui/icon.svg");
+const ICON: &[u8] = include_bytes!("../../../ui/icon.png");
 
 /// 128 random bits from the OS (std seeds RandomState from the system RNG).
 fn token() -> String {
@@ -103,7 +103,7 @@ fn main() {
             "/" | "/index.html" => Some(("index.html", "text/html; charset=utf-8")),
             "/styles.css" => Some(("styles.css", "text/css; charset=utf-8")),
             "/app.js" => Some(("app.js", "text/javascript; charset=utf-8")),
-            "/icon.svg" => Some(("icon.svg", "image/svg+xml")),
+            "/icon.png" => Some(("icon.png", "image/png")),
             _ => None,
         };
         let Some((name, mime)) = file else {

@@ -97,7 +97,7 @@ crates/core/      Rust: สแกน, จัดหมวด, กฎคำแน�
 crates/web/       เซิร์ฟเวอร์ local สำหรับเปิดในเบราว์เซอร์ (tiny_http)
 src-tauri/        แอปเดสก์ท็อป (Tauri 2)
 ui/               หน้าจอ HTML/CSS/JS ชุดเดียว ใช้ทั้งแอปและเว็บ (ไม่มี build step)
-scripts/          dev-web.sh, build-windows.sh, release.sh, make_icon.py
+scripts/          dev-web.sh, build-windows.sh, release.sh, make_icon.sh (ไอคอนทุกขนาดจาก src-tauri/icon-source.png)
 ```
 
 ## พัฒนา
