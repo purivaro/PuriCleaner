@@ -590,20 +590,16 @@ fn info_target(tools: &Tools, p: &str) -> Result<PathBuf, String> {
     if !md.is_file() {
         return Err("That is not a regular file (links are not followed).".into());
     }
-    // Through links in the folders above it, the file must still be inside what was scanned.
-    let real = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
-    let allowed = {
-        let st = lock(&tools.state);
-        let tree = scanned(&st)?;
-        let roots: Vec<PathBuf> = if tools.whole_mac {
-            vec![PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" })]
-        } else {
-            vec![tree.root.clone()]
-        };
-        roots.iter().filter_map(|r| std::fs::canonicalize(r).ok()).any(|r| real.starts_with(r))
-    };
-    if !allowed {
-        return Err("That file is outside what was scanned.".into());
+    // Its folder must be one the scan walked. The scan follows no links and
+    // skips other disks, and the folder's real path must still be where the
+    // scan found it, so no link in any folder above leads somewhere else.
+    let dir = path.parent().ok_or("That file is outside what was scanned.")?;
+    let st = lock(&tools.state);
+    let tree = scanned(&st)?;
+    let rel = dir.strip_prefix(&tree.root).map_err(|_| "That file is outside what was scanned.".to_string())?;
+    let expected = std::fs::canonicalize(&tree.root).map(|r| r.join(rel)).ok();
+    if tree.lookup_abs(dir).is_none() || expected.is_none() || std::fs::canonicalize(dir).ok() != expected {
+        return Err("That file is outside what was scanned (links and other disks are not followed).".into());
     }
     Ok(path)
 }
@@ -741,6 +737,30 @@ mod tests {
         std::fs::write(dir.join("package.json"), "{}").unwrap();
         assert!(read_info_file(&t, "~/package.json").unwrap_err().contains("not been scanned"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn info_file_stays_inside_the_scanned_folders() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("puri-ai-scan-{}", random_token()));
+        let root = base.join("root");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(root.join("proj")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(root.join("proj/README.md"), "# Project").unwrap();
+        std::fs::write(outside.join("README.md"), "private notes").unwrap();
+        symlink(&outside, root.join("proj/linked")).unwrap();
+        let root = std::fs::canonicalize(&root).unwrap();
+        let tree = crate::scan::scan(Some(&root), &root, &crate::scan::Progress::default()).unwrap();
+        let t = tools(&root);
+        lock(&t.state).tree = Some(tree);
+        assert!(read_info_file(&t, &root.join("proj/README.md").to_string_lossy()).unwrap().contains("# Project"));
+        let e = read_info_file(&t, &root.join("proj/linked/README.md").to_string_lossy()).unwrap_err();
+        assert!(e.contains("outside what was scanned") && !e.contains("private"), "{e}");
+        let e = read_info_file(&t, &outside.join("README.md").to_string_lossy()).unwrap_err();
+        assert!(e.contains("outside what was scanned"), "{e}");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
