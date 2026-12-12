@@ -5,9 +5,17 @@ use puri_core::clean::fmt_size;
 use serde_json::json;
 
 fn main() {
+    // PURI_VOLUME="/Volumes/Name" scans another disk the way the app does.
+    let volume = std::env::var("PURI_VOLUME").ok();
     let app = puri_core::App::new(std::env::args().nth(1).map(Into::into));
     let t0 = Instant::now();
-    app.call("scan", &json!({})).unwrap();
+    match &volume {
+        Some(v) => {
+            println!("{}", serde_json::to_string_pretty(&app.call("volumes", &json!({})).unwrap()).unwrap());
+            app.call("scan", &json!({ "target": "volume", "volume": v })).unwrap()
+        }
+        None => app.call("scan", &json!({})).unwrap(),
+    };
     loop {
         std::thread::sleep(Duration::from_millis(500));
         let s = app.call("status", &json!({})).unwrap();

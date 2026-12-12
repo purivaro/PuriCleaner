@@ -88,6 +88,8 @@ pub struct Tree {
     pub home: PathBuf,
     /// Node of the home folder (0 when only one folder was scanned).
     pub home_id: u32,
+    /// The root is another disk (not the system disk, not a folder of it).
+    pub volume: bool,
     pub nodes: Vec<Node>,
     /// Folders under home that could not be read (fixable with Full Disk Access).
     pub unreadable: u64,

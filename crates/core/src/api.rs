@@ -74,9 +74,28 @@ struct CleanStatus {
     errors: Vec<String>,
 }
 
+/// What a scan covers.
+#[derive(Clone, PartialEq, Debug)]
+enum Target {
+    /// The system disk: home plus the system folders.
+    Whole,
+    /// Another disk, by its mount point (always one from `volumes::list`).
+    Volume(PathBuf),
+    /// One folder, given when the program was started.
+    Folder(PathBuf),
+}
+
+impl Target {
+    fn path(&self) -> Option<&Path> {
+        match self {
+            Target::Whole => None,
+            Target::Volume(p) | Target::Folder(p) => Some(p),
+        }
+    }
+}
+
 pub struct App {
-    /// A single folder to scan, or None for the whole Mac.
-    single: Option<PathBuf>,
+    target: Arc<Mutex<Target>>,
     home: PathBuf,
     state: Arc<Mutex<State>>,
     prog: Arc<Progress>,
@@ -84,6 +103,12 @@ pub struct App {
     mem: Mutex<crate::memory::Memory>,
     apps: crate::apps::Apps,
     ai: crate::ai::Ai,
+}
+
+/// A disk's name for display: the last part of its mount point, or the
+/// drive itself on Windows (`D:\`).
+fn volume_name(root: &Path) -> String {
+    root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -246,7 +271,7 @@ impl App {
             .unwrap_or_else(scan::system_root);
         App {
             apps: crate::apps::Apps::new(home.clone()),
-            single,
+            target: Arc::new(Mutex::new(single.map_or(Target::Whole, Target::Folder))),
             home,
             state: Arc::new(Mutex::new(State::default())),
             prog: Arc::new(Progress::default()),
@@ -258,7 +283,13 @@ impl App {
 
     pub fn call(&self, cmd: &str, args: &Value) -> Result<Value, String> {
         match cmd {
-            "scan" => self.start_scan(),
+            "scan" => {
+                if let Some(target) = args.get("target").and_then(Value::as_str) {
+                    self.retarget(target, args.get("volume").and_then(Value::as_str))?;
+                }
+                self.start_scan()
+            }
+            "volumes" => Ok(self.volumes()),
             "cancel" => {
                 self.prog.cancel.store(true, Relaxed);
                 Ok(json!({}))
@@ -286,7 +317,7 @@ impl App {
                 let tools = crate::ai_tools::Tools {
                     state: self.state.clone(),
                     home: self.home.clone(),
-                    whole_mac: self.single.is_none(),
+                    whole_mac: self.whole(),
                     thai: args.get("lang").and_then(Value::as_str) != Some("en"),
                 };
                 self.ai.send(req, tools)
@@ -326,25 +357,80 @@ impl App {
         Ok(json!({ "closed": left == 0, "freed": before.saturating_sub(left) }))
     }
 
+    fn whole(&self) -> bool {
+        *lock(&self.target) == Target::Whole
+    }
+
+    /// (total, free) of the disk the scan is about.
+    fn usage(&self, tree: &Tree) -> (u64, u64) {
+        crate::disk::usage(if self.whole() { &self.home } else { &tree.root })
+    }
+
+    fn volumes(&self) -> Value {
+        let target = lock(&self.target).clone();
+        json!({
+            "target": match target { Target::Whole => "whole", Target::Volume(_) => "volume", Target::Folder(_) => "folder" },
+            "current": target.path().map(|p| p.display().to_string()),
+            "volumes": crate::volumes::list().iter().map(|v| json!({
+                "id": v.path.display().to_string(), "name": v.name, "total": v.total, "free": v.free,
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Point the next scan at the whole computer or at another disk. The
+    /// disk must be one this side lists itself: a path is never taken from
+    /// the caller as it is. The previous result is dropped, because its
+    /// item ids mean nothing in the next tree.
+    fn retarget(&self, target: &str, volume: Option<&str>) -> Result<(), String> {
+        let next = match target {
+            "whole" => Target::Whole,
+            "volume" => {
+                let v = crate::volumes::find(volume.ok_or("missing volume")?).ok_or("volume_gone")?;
+                Target::Volume(v.path)
+            }
+            _ => return Err(format!("unknown target: {target}")),
+        };
+        let mut st = lock(&self.state);
+        if matches!(st.phase, Phase::Scanning | Phase::Cleaning) {
+            return Err("busy".into());
+        }
+        *lock(&self.target) = next;
+        *st = State::default();
+        Ok(())
+    }
+
     fn start_scan(&self) -> Result<Value, String> {
         {
             let mut st = lock(&self.state);
             if matches!(st.phase, Phase::Scanning | Phase::Cleaning) {
                 return Ok(json!({ "started": false }));
             }
+            let target = lock(&self.target).clone();
+            if matches!(&target, Target::Volume(p) if crate::volumes::find(&p.to_string_lossy()).is_none()) {
+                // Ejected since the last scan: what is on screen describes
+                // a disk that is not there any more.
+                *st = State::default();
+                return Err("volume_gone".into());
+            }
             st.phase = Phase::Scanning;
             st.started = Some(Instant::now());
             st.error = None;
         }
         self.prog.reset();
-        let (state, prog, single, home) = (self.state.clone(), self.prog.clone(), self.single.clone(), self.home.clone());
+        let target = lock(&self.target).clone();
+        let (state, prog, home) = (self.state.clone(), self.prog.clone(), self.home.clone());
         std::thread::spawn(move || {
             let t0 = Instant::now();
             // Simulator and app details come from other tools; fetch them
             // while the disk walk runs.
-            let whole_mac = single.is_none();
+            let whole_mac = target == Target::Whole;
             let sys_job = std::thread::spawn(move || sysinfo::gather(whole_mac));
-            let result = scan::scan(single.as_deref(), &home, &prog);
+            let mut result = scan::scan(target.path(), matches!(target, Target::Volume(_)), &home, &prog);
+            // Ejected while it was being read: a half-read tree is not a result.
+            if matches!(&target, Target::Volume(p) if crate::volumes::find(&p.to_string_lossy()).is_none()) {
+                result = Err(std::io::Error::other("volume_gone"));
+                lock(&state).tree = None;
+            }
             // Time the disk walk only, not the wait for DISM / simctl.
             let ms = t0.elapsed().as_millis() as u64;
             *lock(&prog.current) = "@sysinfo".into();
@@ -390,7 +476,8 @@ impl App {
     fn overview(&self) -> Result<Value, String> {
         let st = lock(&self.state);
         let tree = st.tree.as_ref().ok_or("not scanned yet")?;
-        let (total, free) = crate::disk::usage(&self.home);
+        let (total, free) = self.usage(tree);
+        let target = lock(&self.target).clone();
         let root = tree.node(0);
         let mut cats = serde_json::Map::new();
         for (i, k) in KEYS.iter().enumerate() {
@@ -398,7 +485,9 @@ impl App {
         }
         Ok(json!({
             "root": tree.display(0),
-            "whole_mac": self.single.is_none(),
+            "whole_mac": target == Target::Whole,
+            "target": match target { Target::Whole => "whole", Target::Volume(_) => "volume", Target::Folder(_) => "folder" },
+            "volume_name": tree.volume.then(|| volume_name(&tree.root)),
             "os": std::env::consts::OS,
             "disk_total": total,
             "disk_free": free,
@@ -417,7 +506,7 @@ impl App {
     /// Name shown on a tile: scanned roots in whole-Mac mode get their path.
     fn tile_name(&self, tree: &Tree, id: u32) -> String {
         let n = tree.node(id);
-        if self.single.is_none() && n.parent == 0 {
+        if self.whole() && n.parent == 0 {
             tree.display(id)
         } else {
             n.name.to_string()
@@ -478,10 +567,11 @@ impl App {
         let n = tree.node(id);
         let rec = st.items.get(&id);
         let mut children = self.tiles(&st, tree, id, 1, TOP_TILES);
-        if id == 0 && self.single.is_none() {
+        if id == 0 && (self.whole() || tree.volume) {
             // Whatever the disk uses beyond what we could scan: macOS itself,
-            // other volumes in the container, snapshots, unreadable folders.
-            let (total, free) = crate::disk::usage(&self.home);
+            // other volumes in the container, snapshots, unreadable folders
+            // (on another disk: its trash, its index, the file system itself).
+            let (total, free) = self.usage(tree);
             let rest = total.saturating_sub(free).saturating_sub(n.size);
             if rest > 0 {
                 children.push(json!({ "kind": "system", "size": rest, "cat": "sys" }));
@@ -499,7 +589,7 @@ impl App {
             "cat": KEYS[tree.dominant(id) as usize],
             "status": rec.map(|r| r.1),
             "rec": rec.map(|r| st.recs[r.0].id),
-            "whole_mac": self.single.is_none(),
+            "whole_mac": self.whole(),
             "crumbs": crumbs,
             "children": children,
         }))
@@ -636,7 +726,7 @@ impl App {
             total: jobs.len(),
             ..Default::default()
         };
-        let (state, status, home, whole_mac) = (self.state.clone(), self.clean.clone(), self.home.clone(), self.single.is_none());
+        let (state, status, home, whole_mac) = (self.state.clone(), self.clean.clone(), self.home.clone(), self.whole());
         std::thread::spawn(move || {
             let mut removed = Vec::new();
             let mut partial = Vec::new();
@@ -741,5 +831,23 @@ impl App {
             cs.current.clear();
         });
         Ok(json!({ "started": true }))
+    }
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::*;
+
+    /// A scan target is only ever a disk this side lists itself.
+    #[test]
+    fn a_path_that_is_not_a_listed_disk_is_refused() {
+        let app = App::new(None);
+        for path in ["/", "/Users", "/Volumes", "/Volumes/../Users", "C:\\", "C:\\Users"] {
+            let err = app.call("scan", &json!({ "target": "volume", "volume": path })).unwrap_err();
+            assert_eq!(err, "volume_gone", "{path}");
+        }
+        assert!(app.call("scan", &json!({ "target": "folder", "volume": "/Users" })).is_err());
+        assert!(app.whole(), "the target did not change");
+        assert_eq!(app.call("status", &json!({})).unwrap()["phase"], "idle", "and nothing was scanned");
     }
 }

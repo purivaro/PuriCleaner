@@ -237,6 +237,19 @@ const I18N = {
     theme_dark: 'เปลี่ยนเป็นโหมดมืด',
     theme_light: 'เปลี่ยนเป็นโหมดสว่าง',
     rescan: 'สแกนใหม่',
+    disk_pick: 'เลือกดิสก์ที่จะสแกน',
+    disk_system: 'ดิสก์ระบบ',
+    disk_free_of: 'ว่าง {f} จาก {t}',
+    disk_none: 'ไม่พบดิสก์อื่นที่ต่ออยู่ เสียบดิสก์แล้วเปิดเมนูนี้อีกครั้ง',
+    disk_gone: 'ไม่พบดิสก์นี้แล้ว อาจถูกถอดออกไป',
+    disk_busy: 'รอให้งานที่ทำอยู่เสร็จก่อน แล้วค่อยเปลี่ยนดิสก์',
+    disk_back: 'สแกนเครื่องนี้แทน',
+    scanning_disk: 'กำลังสแกน {name}…',
+    explorer_sub_disk: 'ดิสก์ {name} ขนาดกล่องตามพื้นที่ที่ใช้ คลิกเพื่อเปิดดูข้างใน',
+    recs_sub_disk: 'ดิสก์นี้ไม่ติ๊กเลือกให้ล่วงหน้า ตรวจดูก่อนแล้วเลือกเอง',
+    not_scanned_disk: 'อื่น ๆ บนดิสก์',
+    lg_system_disk: 'อื่น ๆ บนดิสก์',
+    macos_tile_disk: 'ถังขยะของดิสก์และพื้นที่ที่อ่านไม่ได้',
     scanning_title: 'กำลังสแกนทั้งเครื่อง…',
     files_unit: 'ไฟล์',
     scan_sysinfo: 'กำลังอ่านข้อมูล Simulator และแอป…',
@@ -528,6 +541,19 @@ const I18N = {
     theme_dark: 'Switch to dark mode',
     theme_light: 'Switch to light mode',
     rescan: 'Rescan',
+    disk_pick: 'Choose a disk to scan',
+    disk_system: 'System disk',
+    disk_free_of: '{f} free of {t}',
+    disk_none: 'No other disks are connected. Plug one in and open this menu again.',
+    disk_gone: 'That disk is no longer connected.',
+    disk_busy: 'Wait for the current job to finish before changing disks.',
+    disk_back: 'Scan this computer instead',
+    scanning_disk: 'Scanning {name}…',
+    explorer_sub_disk: 'Disk {name}, sized by space used. Click a tile to open it.',
+    recs_sub_disk: 'Nothing is pre-selected on this disk. Review, then choose.',
+    not_scanned_disk: 'Other on this disk',
+    lg_system_disk: 'Other on this disk',
+    macos_tile_disk: 'Disk trash & unreadable space',
     scanning_title: 'Scanning your Mac…',
     files_unit: 'files',
     scan_sysinfo: 'Reading simulator and app details…',
@@ -747,6 +773,13 @@ function t(key, vars) {
   return s;
 }
 
+/** Like `t`, but on another disk prefers the `<key>_disk` wording. */
+function td(key, vars) {
+  const o = S.overview;
+  const disk = o && o.target === 'volume' && I18N.en[key + '_disk'];
+  return t(disk ? key + '_disk' : key, Object.assign({ name: o && o.volume_name || '' }, vars));
+}
+
 /* ─── Helpers ─────────────────────────────────────────────────── */
 
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -826,6 +859,7 @@ const S = {
   spot: null,       // node id to highlight after "show in map"
   fdaHidden: false,
   firstLoad: true,
+  disk: { target: 'whole', id: null, name: '' },   // what the scan covers
 };
 
 function itemsOf(level) {
@@ -1293,8 +1327,17 @@ async function startScan() {
 function showScanError(msg) {
   const box = $('#scanError');
   box.hidden = false;
-  box.innerHTML = esc(t('scan_failed', { msg })) + ' <button class="btn btn-sm" id="retryBtn">' + esc(t('retry')) + '</button>';
+  box.innerHTML = esc(msg === 'volume_gone' ? t('disk_gone') : t('scan_failed', { msg })) + ' <button class="btn btn-sm" id="retryBtn">' + esc(t('retry')) + '</button>';
   $('#retryBtn').onclick = startScan;
+  offerThisComputer(box);
+}
+
+/** A way back when the scan of another disk failed or was cancelled. */
+function offerThisComputer(box) {
+  if (S.disk.target !== 'volume') return;
+  const b = el('button', 'btn btn-sm btn-ghost', esc(t('disk_back')));
+  b.onclick = () => scanDisk('whole');
+  box.append(' ', b);
 }
 
 async function pollScan() {
@@ -1328,6 +1371,7 @@ async function pollScan() {
     $('#scanError').hidden = false;
     $('#scanError').innerHTML = '<button class="btn btn-sm" id="retryBtn">' + esc(t('retry')) + '</button>';
     $('#retryBtn').onclick = startScan;
+    offerThisComputer($('#scanError'));
   }
 }
 
@@ -1340,7 +1384,9 @@ async function loadAll(nodeId) {
   const valid = new Set(itemsOf().map(i => i.id));
   for (const id of Array.from(S.sel)) if (!valid.has(id)) S.sel.delete(id);
   if (S.firstLoad) {
-    for (const it of itemsOf('safe')) S.sel.add(it.id);
+    // Another disk is often an archive: old projects there may be the only
+    // copy and nothing would rebuild them, so the user ticks what to remove.
+    if (overview.target !== 'volume') for (const it of itemsOf('safe')) S.sel.add(it.id);
     S.firstLoad = false;
   }
   try {
@@ -1377,7 +1423,11 @@ function renderAll() {
 
 function renderStatic() {
   document.documentElement.lang = lang;
-  $$('[data-i18n]').forEach(e => { e.textContent = t(e.dataset.i18n); });
+  $$('[data-i18n]').forEach(e => { e.textContent = td(e.dataset.i18n); });
+  if (S.disk.target === 'volume') $('.scan-title').textContent = t('scanning_disk', { name: S.disk.name });
+  $('#diskBtn').hidden = S.disk.target === 'folder';
+  $('#diskName').textContent = S.disk.target === 'volume' ? S.disk.name : t('this_mac');
+  $('#diskBtn').title = t('disk_pick');
   $$('#langSeg button').forEach(b => b.classList.toggle('on', b.dataset.lang === lang));
   renderUpdate();
   applyTheme();
@@ -1393,7 +1443,9 @@ function renderStatic() {
     // folders included) was unreadable. macOS: Full Disk Access for home.
     const win = OS === 'windows';
     const missing = win ? (o.elevated ? 0 : o.unreadable_all) : o.unreadable;
-    const show = missing > 0 && !S.fdaHidden;
+    // On another disk the unreadable folders are its trash and index: no
+    // permission the banner offers would open them.
+    const show = missing > 0 && !S.fdaHidden && o.target !== 'volume';
     $('#fdaBanner').hidden = !show;
     if (show) $('#fdaText').textContent = t(win ? 'admin_text' : 'fda_text', { n: num(missing) });
     $('#fdaBtn').textContent = t(win ? 'admin_button' : 'fda_button');
@@ -1431,7 +1483,7 @@ function renderStats() {
     const v = o.cats[c] || 0;
     if (v > 0) html += `<i style="width:${pct(v)};background:var(--c-${c}-ac)" title="${esc(t('cat_' + c))} ${fmt(v)}"></i>`;
   }
-  html += `<i style="width:${pct(outside)};background:var(--c-other)" title="${esc(t('lg_system'))} ${fmt(outside)}"></i>`;
+  html += `<i style="width:${pct(outside)};background:var(--c-other)" title="${esc(td('lg_system'))} ${fmt(outside)}"></i>`;
   bar.innerHTML = html;
   bar.style.position = 'relative';
   if (sel.size > 0) {
@@ -1445,7 +1497,7 @@ function renderStats() {
     const v = o.cats[c] || 0;
     if (v > 0) lg += `<span><i class="swatch" style="background:var(--c-${c}-ac)"></i>${esc(t('cat_' + c))} <b>${fmt(v)}</b></span>`;
   }
-  lg += `<span><i class="swatch" style="background:var(--c-other)"></i>${esc(t('lg_system'))} <b>${fmt(outside)}</b></span>`;
+  lg += `<span><i class="swatch" style="background:var(--c-other)"></i>${esc(td('lg_system'))} <b>${fmt(outside)}</b></span>`;
   lg += `<span><i class="swatch" style="background:var(--c-free);box-shadow:inset 0 0 0 1px var(--line-strong)"></i>${esc(t('lg_free'))} <b>${fmt(o.disk_free)}</b></span>`;
   if (sel.size > 0) lg += `<span><i class="swatch" style="background:repeating-linear-gradient(135deg,var(--safe) 0 2px,var(--safe-bg) 2px 4px)"></i>${esc(t('lg_selected'))} <b>${fmt(sel.size)}</b></span>`;
   $('#diskbarLegend').innerHTML = lg;
@@ -1505,7 +1557,7 @@ function inset(r, g) {
 function tileName(c) {
   if (c.kind === 'files') return t('small_files', { n: num(c.count) });
   if (c.kind === 'more') return t('more_items', { n: num(c.count) });
-  if (c.kind === 'system') return t('macos_tile');
+  if (c.kind === 'system') return td('macos_tile');
   if (c.name === '~') return '~ ' + t('home');
   return c.name;
 }
@@ -1606,7 +1658,8 @@ function renderCrumbs() {
   nav.innerHTML = '';
   (n.crumbs || []).forEach((c, i) => {
     if (i) nav.append(el('span', 'sep', '/'));
-    const label = i === 0 && n.whole_mac ? t('this_mac') : c.name === '~' ? '~ ' + t('home') : c.name;
+    const vol = i === 0 && S.overview && S.overview.target === 'volume' && S.overview.volume_name;
+    const label = vol || (i === 0 && n.whole_mac ? t('this_mac') : c.name === '~' ? '~ ' + t('home') : c.name);
     const b = el('button', null, esc(label));
     b.onclick = () => navigate(c.id);
     nav.append(b);
@@ -1676,11 +1729,78 @@ function moveTooltip(ev) {
 
 function hideTooltip() { $('#tooltip').hidden = true; }
 
+/* Disk picker */
+
+const DISK_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.5" width="14" height="11" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.4 11.5h13.2" stroke="currentColor" stroke-width="1.6"/><circle cx="14" cy="13.6" r=".9" fill="currentColor"/></svg>';
+const TICK_ICON = '<svg class="tick" viewBox="0 0 20 20" aria-hidden="true"><path d="m4.5 10.5 3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+async function loadDisk() {
+  try {
+    const v = await api('volumes');
+    const cur = v.volumes.find(x => x.id === v.current);
+    S.disk = { target: v.target, id: v.current, name: cur ? cur.name : (v.current || '') };
+    return v;
+  } catch (_) {
+    return { target: S.disk.target, current: S.disk.id, volumes: [] };
+  }
+}
+
+async function openDiskMenu() {
+  const v = await loadDisk();
+  const m = $('#menu');
+  m.innerHTML = '';
+  m.classList.add('menu-disks');
+  m.append(el('div', 'menu-head', esc(t('disk_pick'))));
+  const row = (name, sub, on, run) => {
+    const b = el('button', on ? 'on' : null,
+      DISK_ICON + '<span class="disk-text"><b>' + esc(name) + '</b><small>' + esc(sub) + '</small></span>' + TICK_ICON);
+    b.onclick = () => { closeMenu(); if (!on) run(); };
+    m.append(b);
+  };
+  row(t('this_mac'), t('disk_system'), v.target === 'whole', () => scanDisk('whole'));
+  for (const d of v.volumes) {
+    row(d.name, t('disk_free_of', { f: fmt(d.free), t: fmt(d.total) }), v.target === 'volume' && v.current === d.id,
+      () => scanDisk('volume', d));
+  }
+  if (!v.volumes.length) m.append(el('div', 'menu-note', esc(t('disk_none'))));
+  m.hidden = false;
+  const r = $('#diskBtn').getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px';
+  m.style.top = Math.min(r.bottom + 6, innerHeight - m.offsetHeight - 8) + 'px';
+}
+
+/** Scan the whole computer or another disk, dropping everything that
+ *  belonged to the previous result (its item numbers mean nothing now). */
+async function scanDisk(target, d) {
+  try {
+    await api('scan', { target, volume: d ? d.id : undefined });
+  } catch (e) {
+    const known = { volume_gone: 'disk_gone', busy: 'disk_busy' }[e.message];
+    toast(known ? t(known) : t('scan_failed', { msg: e.message }));
+    return;
+  }
+  S.disk = { target, id: d ? d.id : null, name: d ? d.name : '' };
+  S.overview = null;
+  S.recs = [];
+  S.sel.clear();
+  closeDrawer();
+  aiStop();
+  clearTimeout(AI.timer);
+  AI.turn = null;
+  AI.msgs = [];
+  aiRender();
+  $('#scanError').hidden = true;
+  renderStatic();
+  showScanScreen(true);
+  pollScan();
+}
+
 /* Context menu */
 
 function openMenu(ev, entries) {
   const m = $('#menu');
   m.innerHTML = '';
+  m.classList.remove('menu-disks');
   for (const e of entries) {
     const b = el('button', null, e.icon + '<span>' + esc(e.label) + '</span>');
     b.onclick = () => { closeMenu(); e.run(); };
@@ -2078,6 +2198,7 @@ function bind() {
     renderTreemap();
   });
   $('#rescanBtn').onclick = startScan;
+  $('#diskBtn').onclick = ev => { ev.stopPropagation(); $('#menu').hidden ? openDiskMenu() : closeMenu(); };
   $$('#tabSeg button').forEach(b => b.onclick = () => {
     S.tab = b.dataset.tab;
     keep('puri-tab', S.tab);
@@ -2666,6 +2787,8 @@ async function boot() {
   bind();
   upInit();
   try {
+    await loadDisk();
+    renderStatic();
     const s = await api('status');
     if (s.phase === 'ready' || s.phase === 'cleaning') {
       showScanScreen(false);

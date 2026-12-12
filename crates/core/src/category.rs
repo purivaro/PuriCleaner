@@ -209,7 +209,8 @@ pub fn classify(tree: &mut Tree) {
         let node = &tree.nodes[i];
         let mut cat = None;
         if i == home_id {
-            cat = Some(DEV);
+            // Another disk is mostly files someone put there, not tool data.
+            cat = Some(if tree.volume { DOCS } else { DEV });
         } else if let Some(r) = rel[i].as_deref() {
             // Below home: match the home table on the home-relative path.
             let home_rel = rel[home_id].as_deref().unwrap_or("");
@@ -228,7 +229,7 @@ pub fn classify(tree: &mut Tree) {
         {
             cat = Some(CODE);
         }
-        let fallback = if i == 0 { if whole_mac { SYS } else { DEV } } else { parent_cat };
+        let fallback = if i == 0 { if whole_mac { SYS } else if tree.volume { DOCS } else { DEV } } else { parent_cat };
         tree.nodes[i].cat = cat.unwrap_or(fallback);
     }
     // Bottom-up size per category.
