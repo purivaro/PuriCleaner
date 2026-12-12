@@ -40,13 +40,27 @@ fn main() {
             println!("   {:>10}  {:5} {}", fmt_size(c["size"].as_u64().unwrap()), c["cat"].as_str().unwrap(), c["name"].as_str().unwrap_or("·"));
         }
     }
+    // PURI_DUPES=1 also searches for duplicate files (reads file contents).
+    if std::env::var("PURI_DUPES").is_ok() {
+        let t1 = Instant::now();
+        app.call("dupes_start", &json!({})).unwrap();
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            let d = app.call("dupes_status", &json!({})).unwrap();
+            eprint!("\rstage {}  {} files  {} / {}      ", d["stage"], d["files"], fmt_size(d["done"].as_u64().unwrap()), fmt_size(d["total"].as_u64().unwrap()));
+            if d["running"] == false {
+                eprintln!("\nduplicates searched in {:.1}s: {d}", t1.elapsed().as_secs_f64());
+                break;
+            }
+        }
+    }
     let recs = app.call("recommendations", &json!({})).unwrap();
     // PURI_REC=unused-apps prints that recommendation's items.
     let show = std::env::var("PURI_REC").unwrap_or_default();
     for r in recs.as_array().unwrap() {
         if r["id"] == show.as_str() {
             for it in r["items"].as_array().unwrap() {
-                println!("   {:>10}  last_used={}  {}  {}  {}", fmt_size(it["size"].as_u64().unwrap()), it["last_used"], it["label"], it["action"], it["path"]);
+                println!("   {:>10}  last_used={}  {}  {}  {}  keep={}", fmt_size(it["size"].as_u64().unwrap()), it["last_used"], it["label"], it["action"], it["path"], it["keep"]);
             }
         }
         println!(

@@ -88,7 +88,7 @@ const BIG_OLD_RULE: RuleDef = RuleDef {
         "ไฟล์เกิน 500 MB ที่ไม่ได้แก้ไขเกิน 6 เดือน เป็นไฟล์ของคุณเอง แอปไม่รู้ว่าเปิดดูล่าสุดเมื่อไร ตรวจทีละไฟล์ก่อนลบ",
         "Files over 500 MB not modified for 6+ months. These are your own files, and the app cannot tell when one was last opened: check each before removing.",
     ],
-    hint: if cfg!(windows) { "> 500 MB" } else { "~ · > 500 MB" },
+    hint: "> 500 MB",
     command: None,
     find: BigOld,
 };
@@ -1243,7 +1243,7 @@ const PACKAGE_EXT: &[&str] = &[
 ];
 
 /// The user's own files that the tree keeps as nodes (4 MiB and up): below
-/// home (or the scanned folder / disk), outside Library, hidden folders,
+/// home (or the scanned folder / other disk), outside Library, hidden folders,
 /// trash, package folders and code projects.
 pub(crate) fn user_files(tree: &Tree) -> Vec<u32> {
     let at_home = tree.root == tree.home || tree.home_id != 0;
@@ -1479,7 +1479,7 @@ pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
         // On another disk only project build output and idle dependencies
         // are recognised. The other rules describe places in the home folder
         // and the system, and must not fire on a look-alike folder there.
-        if tree.volume && !matches!(def.find, Pattern | BigOld) {
+        if tree.volume && !matches!(def.find, Pattern) {
             continue;
         }
         let candidates: Vec<u32> = match &def.find {
@@ -1689,8 +1689,8 @@ pub fn add_duplicates(tree: &Tree, recs: &mut Vec<Recommendation>, groups: &[cra
         level: Review,
         title_th: "ไฟล์ซ้ำ",
         title_en: "Duplicate files",
-        desc_th: "ไฟล์ที่เนื้อหาเหมือนกันทุกไบต์กับอีกไฟล์หนึ่ง ใต้แต่ละรายการบอกไฟล์ที่เก็บไว้ ซึ่งแอปไม่ลบให้",
-        desc_en: "Files whose content is byte-for-byte the same as another file. Each item names the file that stays, which the app does not remove.",
+        desc_th: "ไฟล์ที่เนื้อหาเหมือนกันทุกไบต์กับอีกไฟล์หนึ่ง ใต้แต่ละรายการบอกไฟล์ที่เก็บไว้ ซึ่งแอปไม่ลบให้ บางไฟล์อาจตั้งใจมีไว้สองที่ เช่นไฟล์ประกอบของงานคนละชุด ตรวจก่อนลบ",
+        desc_en: "Files whose content is byte-for-byte the same as another file. Each item names the file that stays, which the app does not remove. Some copies are there on purpose, such as assets of two separate projects: check before removing.",
         hint: "",
         command: None,
         size: items.iter().map(|it| it.size).sum(),
