@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Puri Cleaner</title>
   <link rel="icon" href="icon.png" type="image/png">
-  <link rel="stylesheet" href="styles.css?v=11">
+  <link rel="stylesheet" href="styles.css?v=12">
 </head>
 <body>
   <header class="topbar" data-tauri-drag-region>
@@ -124,13 +124,41 @@
       </div>
 
       <aside class="card recs">
+        <div class="recs-body">
         <div class="card-head recs-head">
           <div>
             <h2 data-i18n="recommendations"></h2>
             <p class="muted" data-i18n="recs_sub"></p>
           </div>
+          <button class="btn btn-sm ai-open" id="aiOpenBtn">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5c.5 3.6 1.9 5 5.5 5.5-3.6.5-5 1.9-5.5 5.5-.5-3.6-1.9-5-5.5-5.5 3.6-.5 5-1.9 5.5-5.5ZM15.5 12.5c.2 1.4.8 2 2.2 2.2-1.4.2-2 .8-2.2 2.2-.2-1.4-.8-2-2.2-2.2 1.4-.2 2-.8 2.2-2.2Z" fill="currentColor"/></svg>
+            <span data-i18n="ai_open"></span>
+          </button>
         </div>
         <div class="recs-list" id="recsList"></div>
+
+        <!-- AI panel: covers the list, leaves the selection and the clean button below -->
+        <div class="ai-pane" id="aiPane" aria-hidden="true">
+          <div class="ai-head">
+            <button class="icon-btn" id="aiBack" aria-label="back">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 15 7.5 10l5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="ai-title">
+              <h3 data-i18n="ai_title"></h3>
+              <div class="ai-status" id="aiStatus"></div>
+            </div>
+            <select class="ai-model" id="aiModel" aria-label="model"></select>
+            <button class="icon-btn" id="aiNew" data-i18n-title="ai_new">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+          <div class="ai-body" id="aiBody"></div>
+          <form class="ai-compose" id="aiCompose">
+            <textarea id="aiInput" rows="1" data-i18n-placeholder="ai_placeholder"></textarea>
+            <button class="btn btn-primary btn-sm" id="aiSend" type="submit" data-i18n="ai_send"></button>
+          </form>
+        </div>
+        </div>
         <div class="recs-foot">
           <div class="sel-summary"><b class="mono" id="selSize">0 GB</b> <span id="selCount"></span></div>
           <div class="foot-actions">
@@ -149,6 +177,7 @@
               <span class="pill" id="drawerPill"></span>
               <h3 id="drawerTitle"></h3>
             </div>
+            <button class="btn btn-sm ai-ask" id="drawerAsk" data-i18n="ai_ask_group"></button>
           </div>
           <p class="drawer-desc" id="drawerDesc"></p>
           <p class="drawer-note" id="drawerNote" hidden></p>
@@ -281,6 +310,6 @@
 
   <div class="toasts" id="toasts"></div>
 
-  <script src="app.js?v=17"></script>
+  <script src="app.js?v=18"></script>
 </body>
 </html>
