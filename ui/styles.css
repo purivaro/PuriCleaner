@@ -283,7 +283,7 @@ svg { display: block; }
 
 /* Stats */
 .stats {
-  display: grid; grid-template-columns: repeat(4, 1fr);
+  display: grid; grid-template-columns: 1.25fr repeat(4, 1fr);
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
   box-shadow: var(--shadow);
   flex: none;
@@ -294,6 +294,15 @@ svg { display: block; }
 .stat-value { display: flex; align-items: baseline; gap: 8px; font: 650 26px/1.15 var(--mono); letter-spacing: -.03em; white-space: nowrap; }
 .stat-delta { font-size: 12.5px; color: var(--safe); letter-spacing: 0; font-weight: 600; }
 .stat-unit { font-size: 12.5px; color: var(--text-3); letter-spacing: 0; font-weight: 500; font-family: var(--font); }
+/* Free space now: the number people look for first. */
+.stat-now { background: color-mix(in srgb, var(--safe) 7%, transparent); border-radius: var(--radius) 0 0 0; }
+.stat-now .stat-label { color: var(--text); font-weight: 600; }
+.stat-now .stat-value { font-size: 32px; color: var(--safe); }
+.free-meter { height: 5px; margin-top: 7px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.free-meter i { display: block; height: 100%; width: 0; background: var(--safe); border-radius: 3px; transition: width .3s; }
+.stat-now.low { background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.stat-now.low .stat-value { color: var(--danger); }
+.stat-now.low .free-meter i { background: var(--danger); }
 
 .diskbar {
   grid-column: 1 / -1;
@@ -581,8 +590,9 @@ svg { display: block; }
   body { overflow: auto; }
   .app { height: auto; overflow: visible; padding: 0 16px 16px; }
   .stats { grid-template-columns: repeat(2, 1fr); }
-  .stat:nth-child(3) { border-left: 0; }
-  .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
+  .stat-now { grid-column: 1 / -1; border-radius: var(--radius) var(--radius) 0 0; }
+  .stat:nth-child(2), .stat:nth-child(4) { border-left: 0; }
+  .stat:nth-child(n+2) { border-top: 1px solid var(--line); }
   .stat-value { font-size: 22px; }
   .grid { grid-template-columns: 1fr; }
   .treemap { height: 420px; flex: none; }

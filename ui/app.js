@@ -172,6 +172,8 @@ const I18N = {
     scan_note: 'อ่านอย่างเดียว ยังไม่มีการลบอะไร ไฟล์ iCloud ที่ไม่ได้อยู่ในเครื่องจะถูกข้ามโดยไม่ดาวน์โหลด',
     cancel: 'ยกเลิก',
     close: 'ปิด',
+    free_now: 'พื้นที่ว่างตอนนี้',
+    free_of: 'จาก {t} · {p}%',
     free_after: 'ว่างหลังล้าง',
     safe_to_remove: 'ลบได้ปลอดภัย',
     needs_review: 'ควรดูก่อนลบ',
@@ -389,6 +391,8 @@ const I18N = {
     scan_note: 'Read-only, nothing is deleted. iCloud files that are not on this Mac are skipped, never downloaded.',
     cancel: 'Cancel',
     close: 'Close',
+    free_now: 'Free space now',
+    free_of: 'of {t} · {p}%',
     free_after: 'Free after cleanup',
     safe_to_remove: 'Safe to remove',
     needs_review: 'Needs review',
@@ -1260,6 +1264,11 @@ function renderStats() {
   const used = Math.max(0, o.disk_total - o.disk_free);
   const outside = Math.max(0, used - o.scanned);
 
+  const freePct = o.disk_total ? 100 * o.disk_free / o.disk_total : 0;
+  $('#statNow').textContent = fmt(o.disk_free);
+  $('#statNowOf').textContent = t('free_of', { t: fmt(o.disk_total), p: freePct.toFixed(freePct < 10 ? 1 : 0) });
+  $('#statNowBar').style.width = Math.min(100, freePct).toFixed(2) + '%';
+  $('.stat-now').classList.toggle('low', freePct < 10);
   $('#statFree').textContent = fmt(o.disk_free + sel.size);
   $('#statDelta').textContent = sel.size ? '+' + fmt(sel.size) : '';
   $('#statSafe').textContent = fmt(safe.reduce((a, r) => a + r.size, 0));
