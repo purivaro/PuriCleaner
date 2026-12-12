@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Puri Cleaner</title>
   <link rel="icon" href="icon.png" type="image/png">
-  <link rel="stylesheet" href="styles.css?v=14">
+  <link rel="stylesheet" href="styles.css?v=15">
 </head>
 <body>
   <header class="topbar" data-tauri-drag-region>
@@ -108,7 +108,14 @@
       <div class="card explorer">
         <div class="card-head">
           <div>
-            <h2 data-i18n="explorer"></h2>
+            <div class="explorer-title">
+              <h2 data-i18n="explorer"></h2>
+              <button class="disk-btn" id="diskBtn" aria-haspopup="menu" hidden>
+                <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.5" width="14" height="11" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.4 11.5h13.2" stroke="currentColor" stroke-width="1.6"/><circle cx="14" cy="13.6" r=".9" fill="currentColor"/></svg>
+                <span id="diskName"></span>
+                <svg class="chev" viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
             <p class="muted" data-i18n="explorer_sub"></p>
           </div>
           <div class="seg" id="viewSeg" role="group">
@@ -314,6 +321,6 @@
 
   <div class="toasts" id="toasts"></div>
 
-  <script src="app.js?v=19"></script>
+  <script src="app.js?v=20"></script>
 </body>
 </html>

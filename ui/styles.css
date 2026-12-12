@@ -516,6 +516,28 @@ svg { display: block; }
 .menu button:hover { background: var(--surface-2); }
 .menu svg { width: 15px; height: 15px; color: var(--text-2); }
 
+/* Disk picker */
+.explorer-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.disk-btn {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 260px; height: 28px; padding: 0 8px 0 9px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text);
+  font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.disk-btn:hover { background: var(--surface-2); border-color: var(--line-strong); }
+.disk-btn svg { width: 15px; height: 15px; flex: none; color: var(--text-2); }
+.disk-btn .chev { width: 13px; height: 13px; }
+.disk-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-disks { min-width: 264px; max-width: min(340px, calc(100vw - 16px)); }
+.menu-head { padding: 6px 10px 5px; font-size: 11.5px; font-weight: 600; color: var(--text-2); }
+.menu-note { padding: 7px 10px 8px; font-size: 12.5px; line-height: 1.45; color: var(--text-2); border-top: 1px solid var(--line); margin-top: 4px; }
+.menu-disks button { align-items: flex-start; }
+.menu-disks button > svg { margin-top: 2px; flex: none; }
+.menu-disks .disk-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.menu-disks .disk-text b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-disks .disk-text small { font-size: 11.5px; color: var(--text-2); }
+.menu-disks .tick { color: var(--accent); visibility: hidden; }
+.menu-disks .on .tick { visibility: visible; }
+
 /* Modal */
 .modal-wrap {
   position: fixed; inset: 0; z-index: 80;

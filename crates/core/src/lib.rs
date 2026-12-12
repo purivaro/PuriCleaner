@@ -11,5 +11,6 @@ pub mod rules;
 pub mod scan;
 pub mod sysinfo;
 pub mod tree;
+pub mod volumes;
 
 pub use api::App;

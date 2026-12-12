@@ -376,14 +376,17 @@ fn sum(name: Box<str>, dirs: Vec<SDir>) -> SDir {
 }
 
 /// Scan `single` if given, otherwise the whole Mac: home plus the system
-/// folders that hold apps, developer tools and Homebrew.
-pub fn scan(single: Option<&Path>, home: &Path, prog: &Progress) -> std::io::Result<Tree> {
+/// folders that hold apps, developer tools and Homebrew. `volume` says that
+/// `single` is another disk's root.
+pub fn scan(single: Option<&Path>, volume: bool, home: &Path, prog: &Progress) -> std::io::Result<Tree> {
     forbid_cloud_downloads();
     let ctx = Ctx { prog, seen_links: Seen::new(), mounts: foreign_mounts() };
     // Deep trees (nested node_modules) recurse a lot; give workers room.
     // The walk waits on the file system more than on the CPU, so use more
     // threads than cores to keep the SSD busy.
-    let threads = std::env::var("PURI_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(32);
+    // Another disk may be a spinning one behind USB, where that many readers
+    // only make the head seek back and forth.
+    let threads = std::env::var("PURI_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(if volume { 8 } else { 32 });
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .stack_size(32 * 1024 * 1024)
@@ -416,7 +419,7 @@ pub fn scan(single: Option<&Path>, home: &Path, prog: &Progress) -> std::io::Res
 
     let mut nodes = Vec::with_capacity(prog.dirs.load(Relaxed) as usize + 1024);
     flatten(sd, NONE, &mut nodes);
-    let mut tree = Tree { root, home: home.to_path_buf(), home_id: 0, nodes, unreadable: 0 };
+    let mut tree = Tree { root, home: home.to_path_buf(), home_id: 0, volume: volume && single.is_some(), nodes, unreadable: 0 };
     if single.is_none() {
         let home_name = root_name(&tree.root, home);
         tree.home_id = tree.child(0, &home_name).unwrap_or(0);

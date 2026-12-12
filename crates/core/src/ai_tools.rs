@@ -400,12 +400,18 @@ fn scanned(st: &State) -> Result<&Tree, String> {
 fn overview(tools: &Tools) -> Result<String, String> {
     let st = lock(&tools.state);
     let tree = scanned(&st)?;
-    let (total, free) = crate::disk::usage(&tools.home);
+    let (total, free) = crate::disk::usage(if tools.whole_mac { &tools.home } else { &tree.root });
     let root = tree.node(0);
     let os = if cfg!(windows) { "Windows" } else { "macOS" };
     let mut out = format!(
         "Computer: {os}. Scanned: {}.\nDisk: {} in total, {} free ({:.1}%).\nThe scan measured {} in {} files.\n",
-        if tools.whole_mac { "the whole disk".to_string() } else { format!("one folder, {}", tree.display(0)) },
+        if tools.whole_mac {
+            "the whole disk".to_string()
+        } else if tree.volume {
+            format!("another disk (not the system disk), {}", tree.display(0))
+        } else {
+            format!("one folder, {}", tree.display(0))
+        },
         size(total),
         size(free),
         if total > 0 { 100.0 * free as f64 / total as f64 } else { 0.0 },
@@ -752,7 +758,7 @@ mod tests {
         std::fs::write(outside.join("README.md"), "private notes").unwrap();
         symlink(&outside, root.join("proj/linked")).unwrap();
         let root = std::fs::canonicalize(&root).unwrap();
-        let tree = crate::scan::scan(Some(&root), &root, &crate::scan::Progress::default()).unwrap();
+        let tree = crate::scan::scan(Some(&root), false, &root, &crate::scan::Progress::default()).unwrap();
         let t = tools(&root);
         lock(&t.state).tree = Some(tree);
         assert!(read_info_file(&t, &root.join("proj/README.md").to_string_lossy()).unwrap().contains("# Project"));

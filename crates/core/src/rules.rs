@@ -1392,6 +1392,12 @@ pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
     let holds_me = |id: u32| me.as_ref().is_some_and(|m| m.starts_with(tree.path(id)));
 
     for def in RULES {
+        // On another disk only project build output and idle dependencies
+        // are recognised. The other rules describe places in the home folder
+        // and the system, and must not fire on a look-alike folder there.
+        if tree.volume && !matches!(def.find, Pattern) {
+            continue;
+        }
         let candidates: Vec<u32> = match &def.find {
             Paths(ps) => ps.iter().flat_map(|p| glob(tree, p)).collect(),
             ChildrenOf(p, skip) => match glob(tree, p).into_iter().next() {
