@@ -66,6 +66,10 @@
   คุณยังต้องกด **ล้างพื้นที่…** และยืนยันเองทุกครั้ง · คลิกขวาที่กล่องในแผนที่ → *ถาม AI ว่านี่คืออะไร*
   · ใช้ [Claude Code](https://claude.com/claude-code) ที่ติดตั้งและล็อกอินไว้ในเครื่อง ไม่ต้องใส่ API key
   (ยังไม่ได้ติดตั้ง แผงจะบอกคำสั่งติดตั้งให้) · ข้อมูลส่งไปที่ Anthropic ก็ต่อเมื่อเปิดแผงและกดยอมรับแล้วเท่านั้น
+- **อัปเดตตัวเองได้** (ตั้งแต่ 0.7.0) — แอปตรวจหารุ่นใหม่ตอนเปิด ดาวน์โหลดไว้เบื้องหลัง แล้วขึ้นปุ่ม **อัปเดต** บนแถบบน
+  กดแล้วแอปปิดและเปิดใหม่เป็นรุ่นล่าสุด · กดเลขรุ่นข้างชื่อแอปเพื่อตรวจเองหรือปิดการตรวจอัตโนมัติ
+  · รุ่น 0.6.0 และเก่ากว่ายังไม่มีตัวอัปเดต ต้องดาวน์โหลดรุ่นใหม่จากหน้านี้เองหนึ่งครั้ง
+  · แบบ portable และเวอร์ชันเบราว์เซอร์ไม่อัปเดตเอง (portable จะบอกว่ามีรุ่นใหม่และพาไปหน้าดาวน์โหลด)
 - ไทย / English, โหมดมืด/สว่าง
 
 ### ภาพหน้าจอ
@@ -90,6 +94,9 @@
   และไม่ใช่โฟลเดอร์ต้นทาง (โฮม, /Library, Program Files ฯลฯ) ไม่รับพาธอิสระจากหน้าจอ
 - ไม่แนะนำโฟลเดอร์ที่มีตัวโปรแกรมที่กำลังรันอยู่ และข้ามแคชของ Apple (`com.apple.*`)
 - เวอร์ชันเบราว์เซอร์ฟังเฉพาะ `127.0.0.1` และทุกคำสั่งต้องมี token สุ่มที่อยู่ในลิงก์
+- **ตัวอัปเดตติดตั้งเฉพาะไฟล์ที่ผ่านการตรวจลายเซ็น** — ไฟล์อัปเดตถูกเซ็นด้วยกุญแจของโปรเจคตอน build บน GitHub Actions
+  แอปตรวจกับกุญแจสาธารณะที่ฝังอยู่ในแอปก่อนติดตั้ง ไฟล์ที่ถูกแก้แม้ไบต์เดียวจะถูกปฏิเสธ · ไม่ติดตั้งเองโดยไม่ถาม
+  และไม่ติดตั้งระหว่างสแกนหรือล้างพื้นที่
 - **ผู้ช่วย AI ทำได้แค่ดูและเสนอ** — Claude Code ถูกเปิดโดยปิดเครื่องมือของตัวเองทั้งหมด (`--tools ""`
   ไม่มีสั่งงาน shell อ่าน/เขียนไฟล์ หรือเข้าเว็บ) เห็นเฉพาะเครื่องมือของแอปที่อ่านอย่างเดียว ผ่านเซิร์ฟเวอร์ MCP
   บน `127.0.0.1` ที่เปิดเฉพาะตอนตอบและต้องมี token สุ่ม · อ่านไฟล์ได้เฉพาะชื่อในรายการ (`package.json` `Info.plist` README …)
@@ -109,8 +116,10 @@ crates/core/      Rust: สแกน, จัดหมวด, กฎคำแน�
   src/ai_tools.rs เครื่องมือที่ AI ใช้ได้ (อ่านอย่างเดียว + เสนอรายการ) ผ่าน MCP บน 127.0.0.1
 crates/web/       เซิร์ฟเวอร์ local สำหรับเปิดในเบราว์เซอร์ (tiny_http)
 src-tauri/        แอปเดสก์ท็อป (Tauri 2)
+  src/updater.rs  ตัวอัปเดตในแอป (ตรวจ latest.json ของ release ล่าสุด · ดาวน์โหลด · ตรวจลายเซ็น · ติดตั้ง)
 ui/               หน้าจอ HTML/CSS/JS ชุดเดียว ใช้ทั้งแอปและเว็บ (ไม่มี build step)
 scripts/          dev-web.sh, build-windows.sh, release.sh, make_icon.sh (ไอคอนทุกขนาดจาก src-tauri/icon-source.png)
+                  test-update.sh (ทดสอบการอัปเดตกับแอปจริงบน Mac), update-manifest.sh (สร้าง latest.json)
 ```
 
 ## พัฒนา
@@ -134,11 +143,20 @@ tag ที่มีขีด เช่น `v0.3.0-rc1` จะเป็น pre-re
 `APPLE_ID` `APPLE_PASSWORD` `APPLE_TEAM_ID` ไว้ใน repo (ถ้าไม่มีจะ build แบบไม่เซ็น)
 `./scripts/release.sh` ยังใช้ build เองในเครื่องได้เหมือนเดิม
 
+**ตัวอัปเดตในแอป:** workflow เดียวกันเซ็นไฟล์อัปเดต (`PuriCleaner-mac.app.tar.gz` และตัวติดตั้ง Windows) ด้วย secret
+`TAURI_SIGNING_PRIVATE_KEY` แล้วแนบ `latest.json` เข้า Release — แอปที่ติดตั้งแล้วอ่านจาก
+`releases/latest/download/latest.json` (pre-release จึงไม่ถูกเสนอ) · tag จะไม่ผ่านถ้าไม่มี secret นี้ หรือเลขรุ่นใน
+`src-tauri/tauri.conf.json` ไม่ตรงกับ tag · ข้อความ "มีอะไรใหม่" ในแอปมาจาก `docs/release-notes/<รุ่น>.md` (บรรทัดละเรื่อง)
+· **กุญแจส่วนตัวมีที่เดียว** (`~/.config/puricleaner/updater.key` บนเครื่องผู้ดูแล) ถ้าหายหรือสร้างทับ
+แอปที่ติดตั้งไปแล้วจะอัปเดตไม่ได้อีก · ทดสอบ: `./scripts/test-update.sh` (ใช้กุญแจชั่วคราวและ manifest ใน `127.0.0.1`)
+
 แก้ CSS/JS แล้วให้เพิ่มเลข `?v=` ใน `ui/index.html` ด้วย
 
 ## Code signing policy
 
 - **macOS:** signed with Developer ID (Phra Anavach Purivaro, team 7ZFZ2CSF6M) and notarized by Apple.
+- **In-app updates** (macOS and Windows) are signed with the project's updater key; the app installs only a file
+  that verifies against the public key built into it.
 - **Windows:** not code-signed yet, so Windows SmartScreen shows a warning the first time
   (choose **More info › Run anyway**). Each download's SHA-256 is listed in `SHA256SUMS.txt` on the release page.
 
@@ -161,6 +179,13 @@ by the user or the person installing or operating it.
 
 Puri Cleaner only reads your disk to measure it and deletes only what you select. The browser version
 listens on `127.0.0.1` only.
+
+From version 0.7.0 the desktop app checks for a new version when it opens and every six hours while it stays
+open. The check downloads one small file (`latest.json`) from this repository's GitHub Releases, and the update
+itself when there is one; nothing about your computer or your disk is sent, though GitHub sees the request's IP
+address like any download. To turn the automatic check off, click the version number next to the app name and
+untick **Check for updates when the app opens**; the app then contacts GitHub only when you press
+**Check for updates**.
 
 The optional AI assistant sends data only after you open its panel and agree to the notice there. It runs
 the [Claude Code](https://claude.com/claude-code) program already installed and signed in on your computer,

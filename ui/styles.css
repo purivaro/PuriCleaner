@@ -810,3 +810,21 @@ svg { display: block; }
 .ai-compose textarea:focus { border-color: var(--focus); }
 .ai-compose .btn { height: 34px; }
 .ai-card h4, .ai-card p, .ai-welcome p, .ai-points, .ai-text p, .ai-text ul, .ai-text ol, .ai-prop-sum { margin: 0; }
+
+/* ─── In-app update (desktop app only) ────────── */
+.ver-chip {
+  margin-left: 4px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line);
+  background: transparent; color: var(--text-3); font: 500 11px var(--mono); cursor: pointer; vertical-align: 1px;
+}
+.ver-chip:hover { color: var(--text); border-color: var(--text-3); }
+.ver-chip:focus-visible, .btn-update:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.btn-update { background: var(--safe); border-color: var(--safe); color: #fff; font-weight: 600; white-space: nowrap; }
+.btn-update:hover { background: var(--safe); border-color: var(--safe); opacity: .9; }
+.up-box { display: grid; gap: 10px; padding: 14px 16px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); }
+.up-head { font-weight: 650; font-size: 15px; }
+.up-sub { color: var(--text-2); font-size: 13px; }
+.up-err { color: var(--danger); font-size: 13px; }
+.up-notes { margin: 0; padding-left: 18px; color: var(--text-2); font-size: 13.5px; display: grid; gap: 3px; max-height: 190px; overflow: auto; }
+.up-auto { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; font-size: 13.5px; }
+.up-auto .check { margin-top: 1px; }
+.up-auto small { display: block; color: var(--text-3); font-size: 12px; margin-top: 2px; }
