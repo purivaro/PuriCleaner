@@ -770,14 +770,7 @@ impl App {
     /// The PowerShell line that removes one item.
     #[cfg(windows)]
     fn shell_line(&self, tree: &Tree, it: &Item) -> String {
-        let path = |id| {
-            let p = tree.path(id).to_string_lossy().into_owned();
-            let home = self.home.to_string_lossy().into_owned();
-            match p.strip_prefix(&home) {
-                Some(rest) => format!("\"$env:USERPROFILE{}\"", rest.replace('`', "``").replace('$', "`$").replace('"', "`\"")),
-                None => ps_quote(&p),
-            }
-        };
+        let path = |id| self.quoted(&tree.path(id));
         match &it.action {
             Action::Command { argv } => argv.iter().map(|a| if a.contains(' ') { ps_quote(a) } else { a.clone() }).collect::<Vec<_>>().join(" "),
             Action::EmptyRecycleBin => "Clear-RecycleBin -Force".into(),
@@ -790,19 +783,44 @@ impl App {
     /// The shell line that removes one item.
     #[cfg(not(windows))]
     fn shell_line(&self, tree: &Tree, it: &Item) -> String {
-        let quote = |p: &Path| {
-            let s = p.to_string_lossy();
-            match s.strip_prefix(&*self.home.to_string_lossy()) {
-                Some(rest) => format!("\"$HOME\"{}", sh_quote(rest)),
-                None => sh_quote(&s),
-            }
-        };
+        let quote = |p: &Path| self.quoted(p);
         match &it.action {
             Action::Command { argv } => argv.iter().map(|a| if a.contains(' ') { sh_quote(a) } else { a.clone() }).collect::<Vec<_>>().join(" "),
             Action::Admin => format!("sudo rm -rf -- {}", quote(&tree.path(it.id))),
             Action::EmptyRecycleBin => "# (Windows only)".into(),
             Action::AdminCommand { argv } => format!("sudo {}", argv.iter().map(|a| sh_quote(a)).collect::<Vec<_>>().join(" ")),
             Action::Remove | Action::Finder => format!("rm -rf -- {}", quote(&tree.path(it.id))),
+        }
+    }
+
+    /// A path as the script's shell reads it, with the home folder as a variable.
+    #[cfg(windows)]
+    fn quoted(&self, p: &Path) -> String {
+        let p = p.to_string_lossy().into_owned();
+        let home = self.home.to_string_lossy().into_owned();
+        match p.strip_prefix(&home) {
+            Some(rest) => format!("\"$env:USERPROFILE{}\"", rest.replace('`', "``").replace('$', "`$").replace('"', "`\"")),
+            None => ps_quote(&p),
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn quoted(&self, p: &Path) -> String {
+        let s = p.to_string_lossy();
+        match s.strip_prefix(&*self.home.to_string_lossy()) {
+            Some(rest) => format!("\"$HOME\"{}", sh_quote(rest)),
+            None => sh_quote(&s),
+        }
+    }
+
+    /// The script may run long after the search, so the line itself checks
+    /// that the file to keep is still there with the same content.
+    fn dupe_line(&self, keep: &Path, copy: &Path) -> String {
+        let (k, c) = (self.quoted(keep), self.quoted(copy));
+        if cfg!(windows) {
+            format!("if ((Test-Path -LiteralPath {k}) -and (Get-FileHash -LiteralPath {k}).Hash -eq (Get-FileHash -LiteralPath {c}).Hash) {{ Remove-Item -LiteralPath {c} -Force }}")
+        } else {
+            format!("cmp -s -- {k} {c} && rm -f -- {c}")
         }
     }
 
@@ -814,8 +832,13 @@ impl App {
             let items: Vec<(String, u64)> = r
                 .items
                 .iter()
-                .filter(|it| ids.contains(&it.id) && !matches!(st.dupe_guard(it.id, ids), Some(Err(()))))
-                .map(|it| (self.shell_line(tree, it), it.size))
+                .filter(|it| ids.contains(&it.id))
+                .filter_map(|it| match st.dupe_guard(it.id, ids) {
+                    None => Some((self.shell_line(tree, it), it.size)),
+                    Some(Ok(g)) => Some((self.dupe_line(&g.keep, &tree.path(it.id)), it.size)),
+                    // Its twin is in the script too: one of them has to stay.
+                    Some(Err(())) => None,
+                })
                 .collect();
             if items.is_empty() {
                 continue;
@@ -1063,8 +1086,13 @@ mod dupe_tests {
         recs.as_array().unwrap().iter().filter(|r| r["id"] == rule).flat_map(|r| r["items"].as_array().unwrap().clone()).collect()
     }
 
+    /// With `/` on every system.
+    fn text(v: &Value) -> String {
+        v.as_str().unwrap().replace('\\', "/")
+    }
+
     fn id_of(items: &[Value], ends: &str) -> u64 {
-        items.iter().find(|it| it["path"].as_str().unwrap().ends_with(ends)).unwrap_or_else(|| panic!("no {ends}"))["id"].as_u64().unwrap()
+        items.iter().find(|it| text(&it["path"]).ends_with(ends)).unwrap_or_else(|| panic!("no {ends}"))["id"].as_u64().unwrap()
     }
 
     fn clean(app: &App, ids: &[u64]) -> Vec<String> {
@@ -1082,12 +1110,12 @@ mod dupe_tests {
         let dupes = items(&app, "duplicates");
         assert_eq!(dupes.len(), 2);
         for it in &dupes {
-            assert!(it["keep"].as_str().unwrap().ends_with("Movies/talk.mov"), "{it}");
-            assert!(!it["path"].as_str().unwrap().ends_with("Movies/talk.mov"));
+            assert!(text(&it["keep"]).ends_with("Movies/talk.mov"), "{it}");
+            assert!(!text(&it["path"]).ends_with("Movies/talk.mov"));
         }
         // A copy is listed once: as a duplicate, not also as a large old file.
         let old = items(&app, "big-old");
-        let mut names: Vec<&str> = old.iter().map(|it| it["path"].as_str().unwrap().rsplit('/').next().unwrap()).collect();
+        let mut names: Vec<String> = old.iter().map(|it| text(&it["path"]).rsplit('/').next().unwrap().to_string()).collect();
         names.sort();
         assert_eq!(names, ["other.mov", "talk.mov"]);
 
@@ -1097,6 +1125,38 @@ mod dupe_tests {
         assert!(root.join("Movies/talk.mov").exists());
         assert!(!root.join("Desktop/talk copy.mov").exists() && !root.join("Downloads/talk.mov").exists());
         assert!(items(&app, "duplicates").is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_script_checks_the_kept_file_too() {
+        let (root, app) = searched("api-dupes-script");
+        let dupes = items(&app, "duplicates");
+        // The script compares each copy with the kept file before removing it,
+        // and leaves the copy out when the kept file is in the script too.
+        let script = |ids: &[u64]| app.call("script", &json!({ "items": ids, "lang": "en" })).unwrap()["script"].as_str().unwrap().to_string();
+        let copy = id_of(&dupes, "Desktop/talk copy.mov");
+        let both = script(&[copy, id_of(&items(&app, "big-old"), "Movies/talk.mov")]);
+        assert!(!both.contains("talk copy.mov") && both.contains("talk.mov"), "{both}");
+        let line = script(&[copy]).lines().find(|l| l.contains("talk copy.mov")).unwrap().to_string();
+        assert!(line.contains(if cfg!(windows) { "Get-FileHash" } else { "cmp -s -- " }) && line.contains("talk.mov"), "{line}");
+        #[cfg(unix)]
+        {
+            // Run it for real: nothing goes while the files differ, the copy goes when they match.
+            let run = |l: &str| std::process::Command::new("/bin/bash").arg("-c").arg(l.split("   # ").next().unwrap()).status().unwrap();
+            let kept = root.join("Movies/talk.mov");
+            let saved = std::fs::read(&kept).unwrap();
+            std::fs::write(&kept, b"changed").unwrap();
+            run(&line);
+            assert!(root.join("Desktop/talk copy.mov").exists(), "the copy stays while the kept file differs");
+            std::fs::remove_file(&kept).unwrap();
+            run(&line);
+            assert!(root.join("Desktop/talk copy.mov").exists(), "and while it is missing");
+            std::fs::write(&kept, saved).unwrap();
+            run(&line);
+            assert!(!root.join("Desktop/talk copy.mov").exists(), "and goes once they match again");
+            assert!(kept.exists());
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

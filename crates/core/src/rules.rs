@@ -1689,8 +1689,8 @@ pub fn add_duplicates(tree: &Tree, recs: &mut Vec<Recommendation>, groups: &[cra
         level: Review,
         title_th: "ไฟล์ซ้ำ",
         title_en: "Duplicate files",
-        desc_th: "ไฟล์ที่เนื้อหาเหมือนกันทุกไบต์กับอีกไฟล์หนึ่ง ใต้แต่ละรายการบอกไฟล์ที่เก็บไว้ ซึ่งแอปไม่ลบให้ บางไฟล์อาจตั้งใจมีไว้สองที่ เช่นไฟล์ประกอบของงานคนละชุด ตรวจก่อนลบ",
-        desc_en: "Files whose content is byte-for-byte the same as another file. Each item names the file that stays, which the app does not remove. Some copies are there on purpose, such as assets of two separate projects: check before removing.",
+        desc_th: "ไฟล์ที่เนื้อหาเหมือนกันทุกไบต์กับอีกไฟล์หนึ่ง ใต้แต่ละรายการบอกไฟล์ที่เก็บไว้ ซึ่งไม่อยู่ในรายการนี้ บางไฟล์อาจตั้งใจมีไว้สองที่ เช่นไฟล์ประกอบของงานคนละชุด ตรวจก่อนลบ",
+        desc_en: "Files whose content is byte-for-byte the same as another file. Each item names the file that stays, which is not in this list. Some copies are there on purpose, such as assets of two separate projects: check before removing.",
         hint: "",
         command: None,
         size: items.iter().map(|it| it.size).sum(),
@@ -1749,7 +1749,8 @@ pub(crate) mod fixtures {
         let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("puri-{tag}-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::canonicalize(&dir).unwrap()
+        // (On Windows that would be a \\?\ path, which nothing else here uses.)
+        if cfg!(windows) { dir } else { std::fs::canonicalize(&dir).unwrap() }
     }
 
     /// A file big enough to be a node of its own (over `BIG_FILE`), filled

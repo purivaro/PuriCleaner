@@ -652,7 +652,7 @@ const I18N = {
     dupes_none_t: 'No duplicate files',
     dupes_none: 'Among your files over 4 MB.',
     dupes_stopped: 'Search stopped.',
-    dupes_found: 'Found {n} duplicate files, {size} in total',
+    dupes_found: 'Duplicate files found: {n} ({size})',
     dupes_keep: 'Kept',
     dupes_busy: 'Wait for the current job to finish, then search again.',
     script_title: 'Cleanup script',
