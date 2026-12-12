@@ -10,6 +10,13 @@
 #       sign with the real key and leave the public key in tauri.conf.json as it is:
 #       proves the stored key is the pair of the public key built into the app.
 #       Run it when the key is created or replaced.
+#   LIVE=1 scripts/test-update.sh
+#       check the published release (uses the network): one build, with its version
+#       set to 0.0.1, reads the real manifest on GitHub, downloads the latest
+#       release's update file, checks it against the real public key, and becomes
+#       the published app (signed and notarized). The reopened app is that release
+#       build: it has no test hooks, so it scans this Mac (read-only) until the test
+#       closes it. Run it after every release.
 #
 # Normally no real key and no network are used: a throwaway key pair is made,
 # both versions are built with its public key (--config), and the manifest is
@@ -34,6 +41,12 @@ NEW=99.0.0
 NOTES="Test note from the manifest"
 cd "$ROOT"
 OLD=$(jq -r .version src-tauri/tauri.conf.json)
+LIVE=${LIVE:-0}
+if [ "$LIVE" = 1 ]; then
+  ENDPOINT=$(jq -r '.plugins.updater.endpoints[0]' src-tauri/tauri.conf.json)
+  NEW=$(curl -fsSL "$ENDPOINT" | jq -r .version) || fail "cannot read the published manifest: $ENDPOINT"
+  OLD=0.0.1
+fi
 bundle="target/debug/bundle/macos"
 artifact=PuriCleaner-mac.app.tar.gz
 installed="$WORK/Applications/Puri Cleaner.app"
@@ -49,7 +62,10 @@ cleanup() {
 trap cleanup EXIT
 
 tauri() { (cd src-tauri && npx --yes @tauri-apps/cli@2 "$@"); }
-if [ -n "${REAL_KEY:-}" ]; then
+if [ "$LIVE" = 1 ]; then
+  echo "› checking the published release: $NEW from $ENDPOINT"
+  config() { printf '{"version":"%s"%s}' "$OLD" "${1:-}"; }
+elif [ -n "${REAL_KEY:-}" ]; then
   echo "› using the real key, with the public key in tauri.conf.json"
   KEY=$REAL_KEY
   config() { printf '{"productName":"Puri Cleaner"%s}' "${1:-}"; }
@@ -69,6 +85,7 @@ build build-old
 mkdir -p "$WORK/Applications" && ditto "$bundle/Puri Cleaner.app" "$installed"
 [ "$(installed_version)" = "$OLD" ] || fail "the installed app is not $OLD (got $(installed_version))"
 
+if [ "$LIVE" != 1 ]; then
 echo "› building the new version ($NEW) with its signed update file"
 TAURI_SIGNING_PRIVATE_KEY="$KEY" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
   build build-new ",\"version\":\"$NEW\",\"bundle\":{\"createUpdaterArtifacts\":true}"
@@ -81,21 +98,32 @@ printf '%s' "$NOTES" >"$WORK/notes.txt"
 scripts/update-manifest.sh "$NEW" "http://127.0.0.1:$PORT" "$WORK/serve" "$WORK/notes.txt" >"$WORK/serve/latest.json"
 python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$WORK/serve" >"$WORK/server.log" 2>&1 &
 SERVER_PID=$!
+ENDPOINT="http://127.0.0.1:$PORT/latest.json"
+fi
+mkdir -p "$WORK/scan"
 
-sed -e "s|__OLD__|$OLD|g" -e "s|__NEW__|$NEW|g" -e "s|__NOTES__|$NOTES|g" scripts/test-update.js >"$WORK/test.js"
+sed -e "s|__OLD__|$OLD|g" -e "s|__NEW__|$NEW|g" -e "s|__NOTES__|$NOTES|g" -e "s|__LIVE__|$LIVE|g" scripts/test-update.js >"$WORK/test.js"
 node --check "$WORK/test.js" || fail "scripts/test-update.js has a syntax error"
 
 echo "› opening the installed app ($OLD)"
 export PURI_TEST_SCRIPT="$WORK/test.js" PURI_TEST_REPORT="$REPORT" PURI_TEST_SCAN_DIR="$WORK/scan"
-export PURI_UPDATE_ENDPOINT="http://127.0.0.1:$PORT/latest.json"
+export PURI_UPDATE_ENDPOINT="$ENDPOINT"
 "$binary" >"$WORK/app.log" 2>&1 &
 
 last=""
-for _ in $(seq 1 960); do
+# Live mode downloads ~10 MB from GitHub, so it may wait longer.
+for _ in $(seq 1 $([ "$LIVE" = 1 ] && echo 2400 || echo 960)); do
   sleep 0.25
   [ -f "$REPORT" ] || continue
   stage=$(sed -n 's/^ "stage": "\(.*\)",\{0,1\}$/\1/p' "$REPORT" | head -1)
-  [ "$stage" = "$last" ] && continue
+  if [ "$stage" = "$last" ]; then
+    # Live: the reopened app is a release build with no test hook, so it cannot
+    # report. It has arrived once the bundle is the new version and it is running.
+    if [ "$LIVE" = 1 ] && [ "$stage" = confirm ] && [ "$(installed_version)" = "$NEW" ] && running; then
+      last=done; echo "  · done"; break
+    fi
+    continue
+  fi
   last=$stage
   echo "  · $stage"
   case "$stage" in
@@ -120,9 +148,19 @@ fi
 # Check the result on disk, not only what the window said.
 [ "$(installed_version)" = "$NEW" ] || fail "the installed app is not $NEW (got $(installed_version))"
 running || fail "the app did not reopen"
-# Debug bundles are not code-signed, so compare with the build itself
-# (the release's signature is checked in the Release workflow).
-diff -r "$bundle/Puri Cleaner.app" "$installed" >/dev/null || fail "the installed app differs from the new build"
 [ -z "$(find "$WORK/Applications" -mindepth 1 -maxdepth 1 ! -name "Puri Cleaner.app")" ] || fail "the updater left temporary files beside the app"
-echo "  · the app in the same place is now $NEW, identical to the new build, and reopened by itself"
+if [ "$LIVE" = 1 ]; then
+  # The result must be the published app: Developer ID, notarized, accepted by Gatekeeper, universal.
+  codesign --verify --deep --strict "$installed" || fail "the updated app's signature is broken"
+  xcrun stapler validate "$installed" >/dev/null || fail "the updated app has no notarization ticket"
+  spctl -a -vv "$installed" 2>&1 | grep -q "Notarized Developer ID" || fail "Gatekeeper does not accept the updated app"
+  lipo -archs "$binary" | grep -q x86_64 || fail "the updated app is not universal"
+  echo "  · the app in the same place is now the published $NEW (signed, notarized, accepted by Gatekeeper, universal) and reopened by itself"
+  echo "  ! the reopened app is a release build, so its version is confirmed from Info.plist and the process, not from inside the app"
+else
+  # Debug bundles are not code-signed, so compare with the build itself
+  # (the release's signature is checked in the Release workflow).
+  diff -r "$bundle/Puri Cleaner.app" "$installed" >/dev/null || fail "the installed app differs from the new build"
+  echo "  · the app in the same place is now $NEW, identical to the new build, and reopened by itself"
+fi
 echo "✓ update test passed: $OLD → $NEW"

@@ -11,6 +11,8 @@
   const OLD = '__OLD__';
   const NEW = '__NEW__';
   const NOTES = '__NOTES__';
+  // Live mode: the manifest and the file come from GitHub, so there is no tampered file and no test note.
+  const LIVE = '__LIVE__' === '1';
   const invoke = window.__TAURI__.core.invoke;
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const log = [];
@@ -50,6 +52,10 @@
     expect(first.state !== 'unsupported', 'the updater is on when the test sets PURI_UPDATE_ENDPOINT');
     await stage('opened', { version: first.current });
 
+    if (LIVE) {
+      await waitFor(state('ready'), 'the published file downloads and verifies', 300000);
+      q('#verBtn').click();
+    } else {
     // The automatic check finds the new version; the served file is one byte off.
     await waitFor(state('failed'), 'the tampered file is refused', 90000);
     const refused = await status();
@@ -63,9 +69,10 @@
     await sleep(4000);
     q('#upAction').click();
     await waitFor(state('ready'), 'the real file downloads and verifies', 120000);
+    }
     await waitFor(() => q('#upModal').dataset.state === 'ready', 'the dialog offers the update');
     expect(q('#upModal').textContent.includes(NEW), 'the dialog names the new version');
-    expect(q('#upModal').textContent.includes(NOTES), 'the dialog shows the notes from the manifest');
+    expect(LIVE || q('#upModal').textContent.includes(NOTES), 'the dialog shows the notes from the manifest');
     q('#modalBody [data-close]').click();
     expect(!q('#updateBtn').hidden, 'the Update button is in the top bar');
     q('#updateBtn').click();
