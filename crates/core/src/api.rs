@@ -32,13 +32,13 @@ enum Phase {
 }
 
 #[derive(Default)]
-struct State {
+pub(crate) struct State {
     phase: Phase,
-    tree: Option<Tree>,
+    pub(crate) tree: Option<Tree>,
     sys: SysInfo,
-    recs: Vec<Recommendation>,
-    items: HashMap<u32, (usize, Level)>,
-    contains: HashMap<u32, [u64; 2]>,
+    pub(crate) recs: Vec<Recommendation>,
+    pub(crate) items: HashMap<u32, (usize, Level)>,
+    pub(crate) contains: HashMap<u32, [u64; 2]>,
     started: Option<Instant>,
     scan_ms: u64,
     error: Option<String>,
@@ -83,9 +83,10 @@ pub struct App {
     clean: Arc<Mutex<CleanStatus>>,
     mem: Mutex<crate::memory::Memory>,
     apps: crate::apps::Apps,
+    ai: crate::ai::Ai,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -251,6 +252,7 @@ impl App {
             prog: Arc::new(Progress::default()),
             clean: Arc::new(Mutex::new(CleanStatus::default())),
             mem: Mutex::new(crate::memory::Memory::default()),
+            ai: crate::ai::Ai::default(),
         }
     }
 
@@ -278,6 +280,19 @@ impl App {
             "relaunch_admin" => relaunch_admin(),
             "memory" => Ok(json!(lock(&self.mem).snapshot())),
             "apps" | "uninstall" | "uninstall_stop" => self.apps.call(cmd, args),
+            "ai_status" => Ok(crate::ai::status()),
+            "ai_send" => {
+                let req: crate::ai::Request = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+                let tools = crate::ai_tools::Tools {
+                    state: self.state.clone(),
+                    home: self.home.clone(),
+                    whole_mac: self.single.is_none(),
+                    thai: args.get("lang").and_then(Value::as_str) != Some("en"),
+                };
+                self.ai.send(req, tools)
+            }
+            "ai_poll" => self.ai.poll(args.get("turn").and_then(Value::as_u64).ok_or("missing turn")?),
+            "ai_stop" => self.ai.stop(args.get("turn").and_then(Value::as_u64).ok_or("missing turn")?),
             "quit_app" => self.quit_app(args.get("key").and_then(Value::as_str).ok_or("missing key")?),
             "open_fda" => {
                 #[cfg(target_os = "macos")]

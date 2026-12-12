@@ -60,6 +60,12 @@
 - **หน่วยความจำ** — แรมที่ใช้, ความตึงของแรม (ค่าจากระบบเอง), swap, และแอปที่เปิดอยู่เรียงตามแรม
   (รวม process ย่อยเข้ากับแอปแม่) กด **ปิดแอป** เพื่อคืนแรม — ปิดแบบปกติเหมือนกด Quit แอปที่มีงานค้างจะถามให้บันทึกก่อน
   · ไม่ปิดโปรแกรมของระบบหรือโปรแกรมเบื้องหลัง · ไม่ใช้วิธี "ล้างแคชแรม" เพราะทำให้เครื่องช้าลง
+- **ผู้ช่วย AI (Claude Code)** — กด **ถาม AI** แล้วคุยถามได้ว่าโฟลเดอร์ไหนคืออะไร ลบได้ไหม ควรเก็บอะไร
+  AI ดูผลสแกนผ่านเครื่องมือของแอปเอง (ภาพรวมดิสก์ · รายการในหมวด · เปิดดูโฟลเดอร์ · อ่านไฟล์อธิบายสั้น ๆ เช่น
+  `package.json` `Info.plist` README ไม่เกิน 4 KB) แล้ว **เสนอรายการเป็นการ์ด** ให้คุณติ๊กเลือก — AI เลือกหรือลบเองไม่ได้
+  คุณยังต้องกด **ล้างพื้นที่…** และยืนยันเองทุกครั้ง · คลิกขวาที่กล่องในแผนที่ → *ถาม AI ว่านี่คืออะไร*
+  · ใช้ [Claude Code](https://claude.com/claude-code) ที่ติดตั้งและล็อกอินไว้ในเครื่อง ไม่ต้องใส่ API key
+  (ยังไม่ได้ติดตั้ง แผงจะบอกคำสั่งติดตั้งให้) · ข้อมูลส่งไปที่ Anthropic ก็ต่อเมื่อเปิดแผงและกดยอมรับแล้วเท่านั้น
 - ไทย / English, โหมดมืด/สว่าง
 
 ### ภาพหน้าจอ
@@ -84,6 +90,11 @@
   และไม่ใช่โฟลเดอร์ต้นทาง (โฮม, /Library, Program Files ฯลฯ) ไม่รับพาธอิสระจากหน้าจอ
 - ไม่แนะนำโฟลเดอร์ที่มีตัวโปรแกรมที่กำลังรันอยู่ และข้ามแคชของ Apple (`com.apple.*`)
 - เวอร์ชันเบราว์เซอร์ฟังเฉพาะ `127.0.0.1` และทุกคำสั่งต้องมี token สุ่มที่อยู่ในลิงก์
+- **ผู้ช่วย AI ทำได้แค่ดูและเสนอ** — Claude Code ถูกเปิดโดยปิดเครื่องมือของตัวเองทั้งหมด (`--tools ""`
+  ไม่มีสั่งงาน shell อ่าน/เขียนไฟล์ หรือเข้าเว็บ) เห็นเฉพาะเครื่องมือของแอปที่อ่านอย่างเดียว ผ่านเซิร์ฟเวอร์ MCP
+  บน `127.0.0.1` ที่เปิดเฉพาะตอนตอบและต้องมี token สุ่ม · อ่านไฟล์ได้เฉพาะชื่อในรายการ (`package.json` `Info.plist` README …)
+  ที่อยู่ในพื้นที่ที่สแกน ไม่ตามลิงก์ ไม่เกิน 4 KB · รายการที่เสนอต้องเป็นรายการในคำแนะนำปัจจุบัน
+  และการลบยังผ่านขั้นยืนยันเดิมทุกครั้ง
 
 ## โครงสร้าง
 
@@ -94,6 +105,8 @@ crates/core/      Rust: สแกน, จัดหมวด, กฎคำแน�
   src/rules.rs    กฎ "ลบได้ปลอดภัย / ดูก่อนลบ" — ตาราง RULES แยก macOS / Windows
   src/sysinfo.rs  ข้อมูลจาก xcrun simctl (runtime) และวันเปิดแอปล่าสุด (macOS)
   src/api.rs      App::call(cmd, args) ใช้ร่วมกันทั้งแอปและเว็บ
+  src/ai.rs       ผู้ช่วย AI: หา/เรียก Claude Code (claude -p, stream-json) และเก็บแต่ละรอบการตอบ
+  src/ai_tools.rs เครื่องมือที่ AI ใช้ได้ (อ่านอย่างเดียว + เสนอรายการ) ผ่าน MCP บน 127.0.0.1
 crates/web/       เซิร์ฟเวอร์ local สำหรับเปิดในเบราว์เซอร์ (tiny_http)
 src-tauri/        แอปเดสก์ท็อป (Tauri 2)
 ui/               หน้าจอ HTML/CSS/JS ชุดเดียว ใช้ทั้งแอปและเว็บ (ไม่มี build step)
@@ -147,7 +160,14 @@ This program will not transfer any information to other networked systems unless
 by the user or the person installing or operating it.
 
 Puri Cleaner only reads your disk to measure it and deletes only what you select. The browser version
-listens on `127.0.0.1` only. The Windows installer may download Microsoft's WebView2 runtime if it is
+listens on `127.0.0.1` only.
+
+The optional AI assistant sends data only after you open its panel and agree to the notice there. It runs
+the [Claude Code](https://claude.com/claude-code) program already installed and signed in on your computer,
+so your questions, and what the assistant asks to look at (folder names and paths, sizes, last-modified
+dates, the app's cleanup suggestions, and short descriptive files such as `package.json` or `Info.plist`,
+at most 4 KB each), go to Anthropic under your own Claude account and its terms. Puri Cleaner itself
+stores no chat and sends nothing anywhere else. The Windows installer may download Microsoft's WebView2 runtime if it is
 missing; that download is covered by [Microsoft's privacy statement](https://privacy.microsoft.com/privacystatement).
 
 ## License

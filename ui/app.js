@@ -51,6 +51,49 @@ const I18N = {
     tagline: 'ดูว่าพื้นที่หายไปไหน แล้วคืนพื้นที่อย่างปลอดภัย',
     tab_disk: 'พื้นที่ดิสก์',
     tab_mem: 'หน่วยความจำ',
+    ai_open: 'ถาม AI',
+    ai_title: 'ผู้ช่วย AI',
+    ai_new: 'เริ่มแชตใหม่',
+    ai_placeholder: 'ถามเรื่องพื้นที่ดิสก์…',
+    ai_send: 'ส่ง',
+    ai_stop: 'หยุด',
+    ai_ask_group: 'ถาม AI',
+    ai_ask_tile: 'ถาม AI ว่านี่คืออะไร',
+    ai_checking: 'กำลังหา Claude Code…',
+    ai_status_ok: 'Claude Code · ล็อกอินแล้ว',
+    ai_status_unknown: 'Claude Code · ไม่แน่ใจว่าล็อกอินหรือยัง',
+    ai_status_out: 'Claude Code · ยังไม่ได้ล็อกอิน',
+    ai_model_default: 'โมเดลเริ่มต้น',
+    ai_missing_t: 'ต้องติดตั้ง Claude Code ก่อน',
+    ai_missing: 'ผู้ช่วย AI ใช้ Claude Code ที่ติดตั้งและล็อกอินไว้ในเครื่องนี้ ไม่ต้องใส่ API key ติดตั้งด้วยคำสั่งนี้ใน Terminal แล้วกดตรวจอีกครั้ง',
+    ai_login_t: 'Claude Code ยังไม่ได้ล็อกอิน',
+    ai_login: 'เปิด Terminal แล้วรันคำสั่งนี้เพื่อล็อกอิน จากนั้นกดตรวจอีกครั้ง',
+    ai_recheck: 'ตรวจอีกครั้ง',
+    ai_consent_t: 'ก่อนเริ่มใช้ผู้ช่วย AI',
+    ai_consent_1: 'คำถามของคุณ และข้อมูลที่ AI ขอดู จะถูกส่งไปที่ Anthropic ผ่าน Claude Code ในบัญชีของคุณ ได้แก่ ชื่อและที่อยู่ของโฟลเดอร์ ขนาด วันที่แก้ล่าสุด และรายการที่แอปแนะนำ',
+    ai_consent_2: 'AI ขออ่านไฟล์อธิบายสั้น ๆ ได้ เช่น package.json, Info.plist, README (ไม่เกิน 4 KB ต่อไฟล์) แต่เปิดไฟล์อื่น รันคำสั่ง หรือใช้อินเทอร์เน็ตไม่ได้',
+    ai_consent_3: 'AI เลือกหรือลบอะไรเองไม่ได้ ทำได้แค่เสนอรายการ คุณเป็นคนกดเลือก และยืนยันการลบเองทุกครั้ง',
+    ai_consent_ok: 'เข้าใจแล้ว เริ่มใช้',
+    ai_welcome: 'AI ช่วยดูว่าอะไรลบได้ อะไรควรเก็บ ลองถามเช่น',
+    ai_sugg_1: 'ช่วยเลือกสิ่งที่ลบได้โดยไม่เสียของสำคัญ',
+    ai_sugg_2: 'รายการ "ดูก่อนลบ" อันไหนลบได้บ้าง',
+    ai_sugg_3: 'ทำไมโฟลเดอร์ที่กำลังดูอยู่ถึงใหญ่',
+    ai_thinking: 'กำลังคิด…',
+    ai_tool_disk_overview: 'ดูภาพรวมดิสก์',
+    ai_tool_group_items: 'ดูรายการในหมวด {x}',
+    ai_tool_list_folder: 'เปิดดู {x}',
+    ai_tool_read_info_file: 'อ่านไฟล์ {x}',
+    ai_tool_propose_selection: 'เสนอรายการให้เลือก',
+    ai_prop_title: 'AI เสนอให้เลือก {n} รายการ',
+    ai_prop_apply: 'เลือกรายการเหล่านี้',
+    ai_prop_applied: 'เลือกแล้ว {n} รายการ',
+    ai_prop_note: 'ยังไม่มีอะไรถูกลบ เลือกแล้วกด "{btn}" ด้านล่างเมื่อพร้อม',
+    ai_prop_gone: 'ไม่อยู่ในผลสแกนล่าสุดแล้ว',
+    ai_stopped: 'หยุดก่อนตอบจบ',
+    ai_error: 'ไม่สำเร็จ: {msg}',
+    ai_retry: 'ลองอีกครั้ง',
+    ai_q_group: 'หมวด "{x}" ลบได้ไหม มีอะไรต้องระวังบ้าง',
+    ai_q_tile: '{x} คืออะไร ลบได้ไหม',
     tab_apps: 'แอป',
     apps_count: 'แอปที่ติดตั้ง',
     apps_unit: 'แอป',
@@ -270,6 +313,49 @@ const I18N = {
     tagline: 'See where your space went, and get it back safely',
     tab_disk: 'Disk',
     tab_mem: 'Memory',
+    ai_open: 'Ask AI',
+    ai_title: 'AI assistant',
+    ai_new: 'New chat',
+    ai_placeholder: 'Ask about your disk space…',
+    ai_send: 'Send',
+    ai_stop: 'Stop',
+    ai_ask_group: 'Ask AI',
+    ai_ask_tile: 'Ask AI what this is',
+    ai_checking: 'Looking for Claude Code…',
+    ai_status_ok: 'Claude Code · signed in',
+    ai_status_unknown: 'Claude Code · sign-in unknown',
+    ai_status_out: 'Claude Code · not signed in',
+    ai_model_default: 'Default model',
+    ai_missing_t: 'Claude Code is needed',
+    ai_missing: 'The assistant uses the Claude Code that is installed and signed in on this computer; no API key is needed. Install it with this command in a terminal, then check again.',
+    ai_login_t: 'Claude Code is not signed in',
+    ai_login: 'Sign in by running this command in a terminal, then check again.',
+    ai_recheck: 'Check again',
+    ai_consent_t: 'Before you start',
+    ai_consent_1: 'Your questions, and what the AI asks to look at, are sent to Anthropic through Claude Code under your own account: folder names and paths, sizes, last-modified dates and the app\'s cleanup suggestions.',
+    ai_consent_2: 'The AI may read short descriptive files such as package.json, Info.plist or a README (at most 4 KB each). It cannot open other files, run commands or use the internet.',
+    ai_consent_3: 'The AI cannot select or remove anything. It can only suggest; you select, and you confirm every removal yourself.',
+    ai_consent_ok: 'I understand, start',
+    ai_welcome: 'The AI helps you decide what to remove and what to keep. Try asking',
+    ai_sugg_1: 'Pick what I can remove without losing anything important',
+    ai_sugg_2: 'Which "Review first" items can I remove?',
+    ai_sugg_3: "Why is the folder I'm looking at so big?",
+    ai_thinking: 'Thinking…',
+    ai_tool_disk_overview: 'Looked at the disk overview',
+    ai_tool_group_items: 'Looked at {x}',
+    ai_tool_list_folder: 'Looked inside {x}',
+    ai_tool_read_info_file: 'Read {x}',
+    ai_tool_propose_selection: 'Made a suggestion',
+    ai_prop_title: 'The AI suggests {n} items',
+    ai_prop_apply: 'Select these',
+    ai_prop_applied: 'Selected {n} items',
+    ai_prop_note: 'Nothing is removed. After selecting, press "{btn}" below when you are ready.',
+    ai_prop_gone: 'no longer in the latest scan',
+    ai_stopped: 'Stopped before the answer was complete.',
+    ai_error: 'Failed: {msg}',
+    ai_retry: 'Try again',
+    ai_q_group: 'Can I remove "{x}"? What should I watch out for?',
+    ai_q_tile: 'What is {x}? Can I remove it?',
     tab_apps: 'Apps',
     apps_count: 'Installed apps',
     apps_unit: 'apps',
@@ -1571,6 +1657,9 @@ function bindTreemap() {
     if (c.kind === 'dir') entries.push({ icon: ICON.open, label: t('open_folder'), run: () => navigate(c.id) });
     entries.push({ icon: ICON.finder, label: t('reveal'), run: () => reveal(c.id) });
     if (c.rec) entries.push({ icon: ICON.tip, label: t('show_rec'), run: () => openDrawer(c.rec) });
+    if (c.id != null) entries.push({ icon: ICON.spark, label: t('ai_ask_tile'), run: async () => {
+      try { aiOpen(t('ai_q_tile', { x: (await api('node', { id: c.id })).path })); } catch (e) { toast(t('err_generic', { msg: e.message })); }
+    } });
     openMenu(ev, entries);
   });
   box.addEventListener('mouseover', ev => {
@@ -1912,6 +2001,8 @@ function bind() {
     if (S.overview) renderAll();
     if (S.mem) renderMem();
     if (S.apps) renderApps();
+    $('#aiModel').innerHTML = '';
+    if (AI.open) aiRender();
   });
   $('#appsSearch').addEventListener('input', renderApps);
   $$('#appsSort button').forEach(b => b.onclick = () => {
@@ -1977,6 +2068,7 @@ function bind() {
       if (!$('#menu').hidden) closeMenu();
       else if (!$('#modal').hidden) closeModal();
       else if (S.drawer) closeDrawer();
+      else if (AI.open && !AI.turn) aiClose();
       return;
     }
     const typing = /INPUT|TEXTAREA/.test(document.activeElement.tagName);
@@ -1987,6 +2079,414 @@ function bind() {
   });
   window.addEventListener('blur', () => { hideTooltip(); closeMenu(); });
   bindTreemap();
+  bindAi();
+}
+
+/* ─── AI assistant ────────────────────────────────────────────── */
+// Claude Code, driven by the backend (ai.rs). The AI looks at the scan through
+// tools and can only suggest a selection; the user selects and confirms.
+
+const AI = { status: null, checking: false, open: false, msgs: [], turn: null, timer: null };
+ICON.spark = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5c.5 3.6 1.9 5 5.5 5.5-3.6.5-5 1.9-5.5 5.5-.5-3.6-1.9-5-5.5-5.5 3.6-.5 5-1.9 5.5-5.5ZM15.5 12.5c.2 1.4.8 2 2.2 2.2-1.4.2-2 .8-2.2 2.2-.2-1.4-.8-2-2.2-2.2 1.4-.2 2-.8 2.2-2.2Z" fill="currentColor"/></svg>';
+ICON.dot = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3" fill="currentColor"/></svg>';
+
+function aiOpen(prefill) {
+  closeDrawer();
+  AI.open = true;
+  const p = $('#aiPane');
+  p.classList.add('open');
+  p.setAttribute('aria-hidden', 'false');
+  if (prefill != null) $('#aiInput').value = prefill;
+  aiRender();
+  aiGrow();
+  if (!AI.status && !AI.checking) aiCheck();
+  setTimeout(() => { if (!$('#aiCompose').hidden) $('#aiInput').focus(); }, 280);
+}
+
+function aiClose() {
+  AI.open = false;
+  const p = $('#aiPane');
+  p.classList.remove('open');
+  p.setAttribute('aria-hidden', 'true');
+}
+
+async function aiCheck() {
+  AI.checking = true;
+  AI.status = null;
+  aiRender();
+  try { AI.status = await api('ai_status'); } catch (e) { AI.status = { installed: false, error: e.message }; }
+  AI.checking = false;
+  aiRender();
+}
+
+function aiReady() {
+  const s = AI.status;
+  return !!(s && s.installed && s.logged_in !== false && keep('puri-ai-ok') === '1');
+}
+
+function aiFillModels() {
+  const sel = $('#aiModel');
+  const models = (AI.status && AI.status.models) || [];
+  const want = keep('puri-ai-model') || '';
+  sel.innerHTML = `<option value="">${esc(t('ai_model_default'))}</option>`
+    + models.map(m => `<option value="${esc(m)}">${esc(m[0].toUpperCase() + m.slice(1))}</option>`).join('');
+  sel.value = models.includes(want) ? want : '';
+}
+
+function aiCmd(cmd) {
+  return `<div class="ai-cmd"><code>${esc(cmd)}</code><button class="btn btn-sm" data-copy="${esc(cmd)}">${esc(t('copy'))}</button></div>`;
+}
+
+function aiRender() {
+  const s = AI.status;
+  const st = $('#aiStatus');
+  st.textContent = AI.checking || !s ? t('ai_checking')
+    : !s.installed ? ''
+    : t(s.logged_in ? 'ai_status_ok' : s.logged_in === false ? 'ai_status_out' : 'ai_status_unknown');
+  st.title = s ? [s.version, s.path].filter(Boolean).join('\n') : '';
+  const ready = aiReady();
+  $('#aiCompose').hidden = !ready;
+  $('#aiModel').hidden = !ready;
+  $('#aiNew').hidden = !ready || !AI.msgs.length;
+  if (ready && !$('#aiModel').options.length) aiFillModels();
+  $('#aiNew').title = t('ai_new');
+  $('#aiInput').placeholder = t('ai_placeholder');
+  aiButtons();
+  if (ready) aiGrow();
+
+  const body = $('#aiBody');
+  if (AI.checking || !s) {
+    body.innerHTML = `<div class="ai-wait"><i class="ai-spin"></i>${esc(t('ai_checking'))}</div>`;
+    return;
+  }
+  if (!s.installed || s.logged_in === false) {
+    const missing = !s.installed;
+    const cmd = missing
+      ? (OS === 'windows' ? 'irm https://claude.ai/install.ps1 | iex' : 'curl -fsSL https://claude.ai/install.sh | bash')
+      : 'claude auth login';
+    body.innerHTML = `<div class="ai-card">
+        <div class="ai-card-icon">${ICON.spark}</div>
+        <h4>${esc(t(missing ? 'ai_missing_t' : 'ai_login_t'))}</h4>
+        <p>${esc(t(missing ? 'ai_missing' : 'ai_login'))}</p>
+        ${aiCmd(cmd)}
+        <button class="btn btn-sm" id="aiRecheck">${esc(t('ai_recheck'))}</button>
+      </div>`;
+    $('#aiRecheck').onclick = aiCheck;
+    return;
+  }
+  if (keep('puri-ai-ok') !== '1') {
+    body.innerHTML = `<div class="ai-card">
+        <div class="ai-card-icon">${ICON.spark}</div>
+        <h4>${esc(t('ai_consent_t'))}</h4>
+        <ul class="ai-points">
+          <li>${esc(t('ai_consent_1'))}</li>
+          <li>${esc(t('ai_consent_2'))}</li>
+          <li>${esc(t('ai_consent_3'))}</li>
+        </ul>
+        <button class="btn btn-primary btn-sm" id="aiAgree">${esc(t('ai_consent_ok'))}</button>
+      </div>`;
+    $('#aiAgree').onclick = () => {
+      keep('puri-ai-ok', '1');
+      aiRender();
+      $('#aiInput').focus();
+    };
+    return;
+  }
+  if (!AI.msgs.length) {
+    body.innerHTML = `<div class="ai-welcome">
+        <div class="ai-card-icon">${ICON.spark}</div>
+        <p>${esc(t('ai_welcome'))}</p>
+        ${['ai_sugg_1', 'ai_sugg_2', 'ai_sugg_3'].map(k => `<button class="ai-chip">${esc(t(k))}</button>`).join('')}
+      </div>`;
+    $$('.ai-chip', body).forEach(b => b.onclick = () => aiSend(b.textContent));
+    return;
+  }
+  let thread = $('.ai-thread', body);
+  if (!thread) {
+    body.innerHTML = '';
+    thread = el('div', 'ai-thread');
+    body.append(thread);
+  }
+  thread.innerHTML = '';
+  for (const m of AI.msgs) {
+    if (!m.el) {
+      m.el = el('div', 'ai-msg ' + (m.role === 'user' ? 'ai-user' : 'ai-bot'));
+      if (m.role === 'user') m.el.innerHTML = `<div class="ai-bubble">${esc(m.text)}</div>`;
+    }
+    if (m.role !== 'user') aiFill(m);
+    thread.append(m.el);
+  }
+  body.scrollTop = body.scrollHeight;
+}
+
+function aiButtons() {
+  const b = $('#aiSend');
+  b.textContent = t(AI.turn ? 'ai_stop' : 'ai_send');
+  b.classList.toggle('btn-primary', !AI.turn);
+  $('#aiModel').disabled = !!AI.turn;
+}
+
+/** A small, safe Markdown reader: paragraphs, lists, **bold**, `code`. Everything is escaped first. */
+function aiMd(src) {
+  const inline = s => esc(s).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+  let html = '', para = [], list = null;
+  const flushPara = () => { if (para.length) html += `<p>${para.join('<br>')}</p>`; para = []; };
+  const flushList = () => { if (list) html += `<${list.tag}>${list.items.map(i => `<li>${i}</li>`).join('')}</${list.tag}>`; list = null; };
+  for (const raw of String(src).replace(/\r/g, '').split('\n')) {
+    const line = raw.trimEnd();
+    const ul = line.match(/^\s*[-*•]\s+(.*)$/), ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (!line.trim()) { flushPara(); flushList(); continue; }
+    if (ul || ol) {
+      flushPara();
+      const tag = ul ? 'ul' : 'ol';
+      if (!list || list.tag !== tag) { flushList(); list = { tag, items: [] }; }
+      list.items.push(inline((ul || ol)[1]));
+      continue;
+    }
+    flushList();
+    const h = line.match(/^#{1,6}\s+(.*)$/);
+    para.push(h ? `<b>${inline(h[1])}</b>` : inline(line));
+  }
+  flushPara();
+  flushList();
+  return html;
+}
+
+function aiToolLabel(s) {
+  const x = s.input;
+  if (s.name === 'group_items') {
+    const r = S.recs.find(r => r.id === x);
+    return t('ai_tool_group_items', { x: r ? recTitle(r) : x });
+  }
+  return t('ai_tool_' + s.name, { x });
+}
+
+/** The item a proposal names, if the latest scan still has it at the same path. */
+function aiLive(it) {
+  for (const r of S.recs) for (const x of r.items) if (x.id === it.id && x.path === it.path) return x;
+  return null;
+}
+
+function aiProposal(m, s, i) {
+  const applied = m.applied.has(i);
+  let on = 0, size = 0;
+  const rows = s.items.map(it => {
+    const live = aiLive(it);
+    const checked = live && !m.off.has(i + ':' + it.id);
+    if (checked) { on++; size += it.size; }
+    const name = it.label || it.short.split(/[\\/]/).filter(Boolean).slice(-2).join('/');
+    return `<label class="ai-prop-row${live ? '' : ' gone'}">
+        <span class="check"><input type="checkbox" data-id="${it.id}" ${checked ? 'checked' : ''} ${applied || !live ? 'disabled' : ''}><span></span></span>
+        <span class="ai-prop-main">
+          <span class="ai-prop-name">${esc(name)}</span>
+          <span class="ai-prop-path" title="${esc(it.path)}">‎${esc(it.short)}‎</span>
+          ${it.reason ? `<span class="ai-prop-why">${esc(it.reason)}</span>` : ''}
+          ${live ? '' : `<span class="ai-prop-why">${esc(t('ai_prop_gone'))}</span>`}
+        </span>
+        <span class="ai-prop-side"><span class="mono">${fmt(it.size)}</span><span class="pill pill-${it.level}">${esc(t('group_' + it.level))}</span></span>
+      </label>`;
+  }).join('');
+  return `<div class="ai-prop" data-i="${i}">
+      <div class="ai-prop-head">${ICON.spark}<span>${esc(t('ai_prop_title', { n: num(s.items.length) }))}</span><b class="mono">${fmt(size)}</b></div>
+      ${s.summary ? `<p class="ai-prop-sum">${esc(s.summary)}</p>` : ''}
+      <div class="ai-prop-rows">${rows}</div>
+      <div class="ai-prop-foot">
+        <button class="btn btn-sm ${applied ? '' : 'btn-primary'}" data-apply ${applied || !on ? 'disabled' : ''}>${applied ? ICON.check + ' ' + esc(t('ai_prop_applied', { n: num(m.appliedN[i] || 0) })) : esc(t('ai_prop_apply'))}</button>
+        <span>${esc(t('ai_prop_note', { btn: t('clean_up') }))}</span>
+      </div>
+    </div>`;
+}
+
+function aiFill(m) {
+  const v = m.view || { segments: [] };
+  const model = v.model ? v.model.replace(/^claude-/, '') : '';
+  let html = `<div class="ai-who">${ICON.spark}<span>Claude${model ? ' · ' + esc(model) : ''}</span></div>`;
+  v.segments.forEach((s, i) => {
+    if (s.kind === 'text') html += `<div class="ai-text">${aiMd(s.text)}</div>`;
+    else if (s.kind === 'tool') {
+      const state = s.ok == null ? '<i class="ai-spin"></i>' : s.ok ? ICON.dot : '<b class="ai-x">!</b>';
+      html += `<details class="ai-tool${s.ok === false ? ' bad' : ''}" data-i="${i}" ${m.open.has(i) ? 'open' : ''}>
+          <summary>${state}<span>${esc(aiToolLabel(s))}</span></summary>
+          <pre>${esc(s.output || '…')}</pre>
+        </details>`;
+    } else if (s.kind === 'proposal') html += aiProposal(m, s, i);
+  });
+  const last = v.segments[v.segments.length - 1];
+  if (!v.done && (!last || last.kind !== 'text')) html += `<div class="ai-wait small"><i class="ai-spin"></i>${esc(t('ai_thinking'))}</div>`;
+  if (v.stopped) html += `<div class="ai-note">${esc(t('ai_stopped'))}</div>`;
+  if (v.error) html += `<div class="ai-error">${esc(t('ai_error', { msg: v.error }))}${m === AI.msgs[AI.msgs.length - 1] ? ` <button class="btn btn-sm" data-retry>${esc(t('ai_retry'))}</button>` : ''}</div>`;
+  m.el.innerHTML = html;
+
+  $$('details.ai-tool', m.el).forEach(d => d.addEventListener('toggle', () => {
+    const i = +d.dataset.i;
+    d.open ? m.open.add(i) : m.open.delete(i);
+  }));
+  $$('.ai-prop', m.el).forEach(box => {
+    const i = +box.dataset.i;
+    $$('input[data-id]', box).forEach(cb => cb.addEventListener('change', () => {
+      const key = i + ':' + cb.dataset.id;
+      cb.checked ? m.off.delete(key) : m.off.add(key);
+      aiFill(m);
+    }));
+    const apply = $('[data-apply]', box);
+    if (apply) apply.onclick = () => aiApply(m, i);
+  });
+  const retry = $('[data-retry]', m.el);
+  if (retry) retry.onclick = () => aiStart(m);
+}
+
+function aiApply(m, i) {
+  const s = m.view.segments[i];
+  let n = 0;
+  for (const it of s.items) {
+    if (!aiLive(it) || m.off.has(i + ':' + it.id)) continue;
+    S.sel.add(it.id);
+    n++;
+  }
+  if (!n) return;
+  m.applied.add(i);
+  m.appliedN[i] = n;
+  selectionChanged();
+  aiFill(m);
+  toast(t('ai_prop_applied', { n: num(n) }));
+}
+
+/** What the AI should know about where the user is in the app. */
+function aiContext() {
+  const lines = [`App language: ${lang === 'th' ? 'Thai' : 'English'}.`];
+  const o = S.overview;
+  if (o) lines.push(`Free space now: ${fmt(o.disk_free)} of ${fmt(o.disk_total)}.`);
+  if (S.node && S.node.path) lines.push(`The disk map is showing: ${S.node.path} (${fmt(S.node.size)}).`);
+  if (S.drawer) lines.push(`The cleanup group open in the side panel: ${S.drawer}.`);
+  const sel = selectionTotals();
+  lines.push(sel.items
+    ? `Selected for cleanup right now: ${sel.items} item(s) in ${sel.recs} group(s), ${fmt(sel.size)}.`
+    : 'Nothing is selected for cleanup right now.');
+  return lines.join('\n');
+}
+
+/** An earlier answer as the AI will read it next turn. */
+function aiAnswerText(m) {
+  const parts = [];
+  m.view.segments.forEach((s, i) => {
+    if (s.kind === 'text') parts.push(s.text);
+    if (s.kind === 'proposal') {
+      parts.push(`(I proposed ${s.items.length} item(s): ${s.items.map(it => `${it.id} ${it.short}`).join(', ')}. `
+        + (m.applied.has(i)
+          ? `The user selected ${m.appliedN[i]} of them; that card is now closed, so suggest any others with a new proposal.)`
+          : 'The user has not selected them yet.)'));
+    }
+  });
+  return parts.join('\n\n').trim();
+}
+
+function aiHistory(bot) {
+  const out = [];
+  for (const m of AI.msgs) {
+    if (m === bot) break;
+    if (m.role === 'user') out.push({ role: 'user', text: m.text });
+    else if (m.view && !m.view.error) {
+      const text = aiAnswerText(m);
+      if (text) out.push({ role: 'assistant', text });
+    }
+  }
+  return out;
+}
+
+function aiSend(text) {
+  if (AI.turn) return;
+  text = (text != null ? text : $('#aiInput').value).trim();
+  if (!text || !aiReady()) return;
+  $('#aiInput').value = '';
+  aiGrow();
+  AI.msgs.push({ role: 'user', text });
+  const bot = { role: 'assistant', view: null, open: new Set(), off: new Set(), applied: new Set(), appliedN: {} };
+  AI.msgs.push(bot);
+  aiStart(bot);
+}
+
+async function aiStart(bot) {
+  bot.view = { segments: [], done: false };
+  AI.turn = -1;
+  aiRender();
+  try {
+    const r = await api('ai_send', { messages: aiHistory(bot), context: aiContext(), model: $('#aiModel').value, lang });
+    AI.turn = r.turn;
+    bot.turn = r.turn;
+    aiPoll(bot);
+  } catch (e) {
+    AI.turn = null;
+    bot.view = { segments: [], done: true, error: e.message };
+    aiRender();
+  }
+  aiButtons();
+}
+
+function aiPoll(bot) {
+  clearTimeout(AI.timer);
+  AI.timer = setTimeout(async () => {
+    try {
+      bot.view = await api('ai_poll', { turn: bot.turn });
+    } catch (e) {
+      bot.view = Object.assign({}, bot.view, { done: true, error: e.message });
+    }
+    const body = $('#aiBody');
+    const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 60;
+    if (bot.el) aiFill(bot);
+    if (atEnd) body.scrollTop = body.scrollHeight;
+    if (bot.view.done) {
+      AI.turn = null;
+      aiButtons();
+      $('#aiNew').hidden = false;
+    } else aiPoll(bot);
+  }, 250);
+}
+
+function aiStop() {
+  if (AI.turn > 0) api('ai_stop', { turn: AI.turn }).catch(() => {});
+}
+
+function aiNewChat() {
+  aiStop();
+  clearTimeout(AI.timer);
+  AI.turn = null;
+  AI.msgs = [];
+  aiRender();
+  $('#aiInput').focus();
+}
+
+function aiGrow() {
+  const ta = $('#aiInput');
+  ta.style.height = 'auto';
+  ta.style.height = Math.min(ta.scrollHeight, 132) + 'px';
+}
+
+function bindAi() {
+  $('#aiOpenBtn').onclick = () => aiOpen();
+  $('#aiBack').onclick = aiClose;
+  $('#aiNew').onclick = aiNewChat;
+  $('#aiModel').onchange = () => keep('puri-ai-model', $('#aiModel').value);
+  $('#aiCompose').addEventListener('submit', ev => {
+    ev.preventDefault();
+    if (AI.turn) aiStop(); else aiSend();
+  });
+  const ta = $('#aiInput');
+  ta.addEventListener('input', aiGrow);
+  ta.addEventListener('keydown', ev => {
+    // Enter sends; Shift+Enter is a new line; Enter that ends an IME composition does neither.
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229) {
+      ev.preventDefault();
+      if (!AI.turn) aiSend();
+    }
+  });
+  $('#aiBody').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-copy]');
+    if (b) copyText(b.dataset.copy).then(() => toast(t('copied')));
+  });
+  $('#drawerAsk').onclick = () => {
+    const r = S.recs.find(x => x.id === S.drawer);
+    if (r) aiOpen(t('ai_q_group', { x: recTitle(r) }));
+  };
 }
 
 function goUp() {
