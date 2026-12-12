@@ -43,5 +43,11 @@
     "macOS": {
       "minimumSystemVersion": "11.0"
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgyNDI0QjVGODQ3RkM1N0QKUldSOXhYK0VYMHRDZ21aMUFFU1l6c2VCbmhQODV0WGFMS3JUTk1pYkhwS1lObFBGNjg5dUZGbWkK",
+      "endpoints": ["https://github.com/purivaro/PuriCleaner/releases/latest/download/latest.json"]
+    }
   }
 }

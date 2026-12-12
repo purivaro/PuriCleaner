@@ -50,6 +50,35 @@ const I18N = {
   th: {
     tagline: 'ดูว่าพื้นที่หายไปไหน แล้วคืนพื้นที่อย่างปลอดภัย',
     tab_disk: 'พื้นที่ดิสก์',
+    up_btn: 'อัปเดต',
+    up_title: 'อัปเดต Puri Cleaner',
+    up_current: 'รุ่นที่ใช้อยู่ {v}',
+    up_chip: 'รุ่น {v} · ตรวจหารุ่นใหม่',
+    up_idle: 'ยังไม่ได้ตรวจหารุ่นใหม่',
+    up_unsupported: 'รุ่นสำหรับพัฒนานี้ไม่ตรวจหารุ่นใหม่',
+    up_checking: 'กำลังตรวจหารุ่นใหม่…',
+    up_latest: 'เป็นรุ่นล่าสุดแล้ว',
+    up_checked_at: 'ตรวจล่าสุด {time}',
+    up_downloading: 'กำลังดาวน์โหลดรุ่น {v}…',
+    up_ready: 'รุ่น {v} พร้อมติดตั้ง',
+    up_ready_d: 'แอปจะปิดแล้วเปิดขึ้นมาใหม่เอง ใช้เวลาไม่กี่วินาที',
+    up_manual: 'มีรุ่น {v} แล้ว',
+    up_manual_d: 'แอปแบบไม่ต้องติดตั้ง (portable) อัปเดตตัวเองไม่ได้ ดาวน์โหลดรุ่นใหม่จากหน้าดาวน์โหลดแล้วใช้แทนโฟลเดอร์เดิม',
+    up_installing: 'กำลังติดตั้งรุ่น {v}…',
+    up_whats_new: 'มีอะไรใหม่',
+    up_check: 'ตรวจหารุ่นใหม่',
+    up_install: 'อัปเดตและเปิดใหม่',
+    up_open_page: 'เปิดหน้าดาวน์โหลด',
+    up_later: 'ไว้ทีหลัง',
+    up_auto: 'ตรวจหารุ่นใหม่เองเมื่อเปิดแอป',
+    up_auto_d: 'อ่านเฉพาะเลขรุ่นล่าสุดจาก GitHub ไม่ส่งข้อมูลจากเครื่องนี้',
+    up_toast: 'Puri Cleaner รุ่น {v} พร้อมติดตั้งแล้ว',
+    up_toast_manual: 'มี Puri Cleaner รุ่น {v} ให้ดาวน์โหลดแล้ว',
+    up_err_network: 'ติดต่อ GitHub เพื่อตรวจหารุ่นใหม่ไม่ได้ ตรวจการเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่',
+    up_err_signature: 'ไฟล์รุ่นใหม่ไม่ผ่านการตรวจลายเซ็น จึงไม่ถูกติดตั้ง ลองใหม่ภายหลัง',
+    up_err_not_in_applications: 'ติดตั้งรุ่นใหม่ไม่ได้ เพราะแอปยังไม่ได้อยู่ในโฟลเดอร์ Applications ลากแอปไปไว้ใน Applications แล้วเปิดจากที่นั่น',
+    up_err_busy: 'กำลังสแกนหรือล้างพื้นที่อยู่ รอให้เสร็จก่อนแล้วกดอัปเดตอีกครั้ง',
+    up_err_other: 'อัปเดตไม่สำเร็จ แอปยังเป็นรุ่นเดิมและใช้งานต่อได้',
     tab_mem: 'หน่วยความจำ',
     ai_open: 'ถาม AI',
     ai_title: 'ผู้ช่วย AI',
@@ -310,6 +339,35 @@ const I18N = {
     up: 'ขึ้นไป',
   },
   en: {
+    up_btn: 'Update',
+    up_title: 'Update Puri Cleaner',
+    up_current: 'You have version {v}',
+    up_chip: 'Version {v} · check for updates',
+    up_idle: 'Not checked for updates yet',
+    up_unsupported: 'This development build does not check for updates',
+    up_checking: 'Checking for updates…',
+    up_latest: 'You have the latest version',
+    up_checked_at: 'Last checked {time}',
+    up_downloading: 'Downloading version {v}…',
+    up_ready: 'Version {v} is ready to install',
+    up_ready_d: 'The app will close and open again by itself. It takes a few seconds.',
+    up_manual: 'Version {v} is out',
+    up_manual_d: 'The portable app cannot update itself. Download the new version from the download page and use it in place of this folder.',
+    up_installing: 'Installing version {v}…',
+    up_whats_new: 'What\u2019s new',
+    up_check: 'Check for updates',
+    up_install: 'Update and reopen',
+    up_open_page: 'Open download page',
+    up_later: 'Later',
+    up_auto: 'Check for updates when the app opens',
+    up_auto_d: 'Only reads the latest version number from GitHub. Nothing from this computer is sent.',
+    up_toast: 'Puri Cleaner {v} is ready to install',
+    up_toast_manual: 'Puri Cleaner {v} is available to download',
+    up_err_network: 'Could not reach GitHub to check for updates. Check your internet connection and try again.',
+    up_err_signature: 'The new version failed its signature check, so it was not installed. Try again later.',
+    up_err_not_in_applications: 'Cannot install the update because the app is not in the Applications folder. Drag it to Applications and open it from there.',
+    up_err_busy: 'A scan or cleanup is running. Wait for it to finish, then press Update again.',
+    up_err_other: 'The update did not go through. The app is still the old version and keeps working.',
     tagline: 'See where your space went, and get it back safely',
     tab_disk: 'Disk',
     tab_mem: 'Memory',
@@ -1321,6 +1379,7 @@ function renderStatic() {
   document.documentElement.lang = lang;
   $$('[data-i18n]').forEach(e => { e.textContent = t(e.dataset.i18n); });
   $$('#langSeg button').forEach(b => b.classList.toggle('on', b.dataset.lang === lang));
+  renderUpdate();
   applyTheme();
   $$('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.view === S.view));
   $('#appsSearch').placeholder = t('apps_search');
@@ -2494,9 +2553,118 @@ function goUp() {
   if (c.length > 1) navigate(c[c.length - 2].id);
 }
 
+/* ─── Updates (desktop app only) ──────────────────────────────── */
+
+const UP = { status: null, told: null };
+const UP_FIRST_MS = 5000;
+const UP_RECHECK_MS = 6 * 60 * 60 * 1000;
+
+function upAuto() { return keep('puri-update-auto') !== '0'; }
+function upModalOpen() { return !$('#modal').hidden && !!$('#upModal'); }
+
+function upSet(status) {
+  UP.status = status;
+  renderUpdate();
+}
+
+async function upCheck() {
+  if (!TAURI) return;
+  try { upSet(await TAURI.invoke('update_check')); } catch (_) { /* the status carries the reason */ }
+}
+
+function renderUpdate() {
+  const s = UP.status;
+  if (!s) return;
+  $('#verBtn').hidden = false;
+  $('#verBtn').textContent = 'v' + s.current;
+  $('#verBtn').title = t('up_chip', { v: s.current });
+  $('#verBtn').setAttribute('aria-label', t('up_chip', { v: s.current }));
+  const offer = s.state === 'ready' || s.state === 'manual' || s.state === 'installing';
+  $('#updateBtn').hidden = !offer;
+  $('#updateBtnText').textContent = t('up_btn');
+  $('#updateBtn').title = offer ? t(s.state === 'manual' ? 'up_manual' : 'up_ready', { v: s.version }) : '';
+  if ((s.state === 'ready' || s.state === 'manual') && UP.told !== s.version) {
+    UP.told = s.version;
+    if (!upModalOpen()) toast(t(s.state === 'manual' ? 'up_toast_manual' : 'up_toast', { v: s.version }));
+  }
+  if (upModalOpen()) showUpdate();
+}
+
+function upBody(s) {
+  const v = { v: s.version || '' };
+  const err = s.error ? `<div class="up-err" id="upError">${esc(t('up_err_' + s.error))}${s.error === 'other' && s.detail ? ` (${esc(s.detail)})` : ''}</div>` : '';
+  const notes = s.notes
+    ? `<div class="up-sub">${esc(t('up_whats_new'))}</div><ul class="up-notes">${s.notes.split('\n').map(l => l.replace(/^\s*[-*•]\s*/, '').trim()).filter(Boolean).map(l => `<li>${esc(l)}</li>`).join('')}</ul>`
+    : '';
+  switch (s.state) {
+    case 'checking': return `<div class="up-head">${esc(t('up_checking'))}</div>`;
+    case 'up_to_date': {
+      const time = new Date(s.checked_at).toLocaleTimeString(lang === 'th' ? 'th-TH' : 'en-US', { hour: '2-digit', minute: '2-digit' });
+      return `<div class="up-head">${esc(t('up_latest'))}</div><div class="up-sub">${esc(t('up_checked_at', { time }))}</div>`;
+    }
+    case 'downloading': {
+      const pct = s.total ? Math.min(100, Math.round(s.downloaded / s.total * 100)) : 0;
+      const got = s.total ? `${fmt(s.downloaded)} / ${fmt(s.total)}` : fmt(s.downloaded);
+      return `<div class="up-head">${esc(t('up_downloading', v))}</div><div class="progress"><i style="width:${pct}%"></i></div><div class="up-sub">${esc(got)}</div>`;
+    }
+    case 'ready': return `<div class="up-head">${esc(t('up_ready', v))}</div>${notes}<div class="up-sub">${esc(t('up_ready_d'))}</div>${err}`;
+    case 'manual': return `<div class="up-head">${esc(t('up_manual', v))}</div>${notes}<div class="up-sub">${esc(t('up_manual_d'))}</div>`;
+    case 'installing': return `<div class="up-head">${esc(t('up_installing', v))}</div><div class="progress"><i style="width:100%"></i></div>`;
+    case 'failed': return err;
+    case 'unsupported': return `<div class="up-sub">${esc(t('up_unsupported'))}</div>`;
+    default: return `<div class="up-sub">${esc(t('up_idle'))}</div>`;
+  }
+}
+
+function showUpdate() {
+  const s = UP.status;
+  if (!s) return;
+  const working = s.state === 'checking' || s.state === 'downloading' || s.state === 'installing';
+  const action = s.state === 'ready' ? 'install' : s.state === 'manual' ? 'page' : 'check';
+  const label = { install: 'up_install', page: 'up_open_page', check: 'up_check' }[action];
+  const offered = s.state === 'ready' || s.state === 'manual';
+  openModal(`
+    <h3 class="modal-title" id="modalTitle">${esc(t('up_title'))}</h3>
+    <p class="modal-text" id="upCurrent">${esc(t('up_current', { v: s.current }))}</p>
+    <div class="up-box" id="upModal" data-state="${s.state}">${upBody(s)}</div>
+    <label class="up-auto">
+      <span class="check"><input type="checkbox" id="upAuto" ${upAuto() ? 'checked' : ''}><span></span></span>
+      <span>${esc(t('up_auto'))}<small>${esc(t('up_auto_d'))}</small></span>
+    </label>
+    <div class="modal-actions">
+      <button class="btn" data-close>${esc(t(offered ? 'up_later' : 'close'))}</button>
+      ${s.state === 'unsupported' ? '' : `<button class="btn btn-primary" id="upAction" data-autofocus ${working ? 'disabled' : ''}>${esc(t(label))}</button>`}
+    </div>`);
+  modalLocked = s.state === 'installing';
+  $('#upAuto').onchange = ev => keep('puri-update-auto', ev.target.checked ? '1' : '0');
+  const btn = $('#upAction');
+  if (!btn) return;
+  btn.onclick = async () => {
+    if (action === 'page') { TAURI.invoke('update_open_page').catch(e => toast(t('err_generic', { msg: String(e) }))); return; }
+    if (action === 'check') { upCheck(); return; }
+    // The assistant's helper process must not outlive the app that started it.
+    if (AI.turn) await api('ai_stop', { turn: AI.turn }).catch(() => {});
+    // On success the app restarts and this never answers; a failure comes back as the new status.
+    TAURI.invoke('update_install').catch(status => { if (status && status.state) upSet(status); });
+  };
+}
+
+function upInit() {
+  if (!TAURI) return;
+  $('#verBtn').onclick = showUpdate;
+  $('#updateBtn').onclick = showUpdate;
+  window.__TAURI__.event.listen('update-status', ev => upSet(ev.payload)).catch(() => {});
+  TAURI.invoke('update_status').then(status => { if (!UP.status) upSet(status); }).catch(() => {});
+  const auto = () => { if (upAuto()) upCheck(); };
+  setTimeout(auto, UP_FIRST_MS);
+  setInterval(auto, UP_RECHECK_MS);
+}
+
+
 async function boot() {
   renderStatic();
   bind();
+  upInit();
   try {
     const s = await api('status');
     if (s.phase === 'ready' || s.phase === 'cleaning') {
