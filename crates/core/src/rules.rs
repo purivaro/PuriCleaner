@@ -1073,6 +1073,8 @@ pub struct Item {
     pub last_used: Option<i64>,
     /// Simulators that depend on a runtime.
     pub sims: Option<u32>,
+    /// For a duplicate: the identical file that stays.
+    pub keep: Option<String>,
     pub action: Action,
 }
 
@@ -1515,6 +1517,7 @@ pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
                     newest: 0,
                     last_used: None,
                     sims: None,
+                    keep: None,
                     action: Action::EmptyRecycleBin,
                 });
             }
@@ -1530,6 +1533,7 @@ pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
                     newest: 0,
                     last_used: None,
                     sims: None,
+                    keep: None,
                     action: Action::AdminCommand {
                         argv: ["Dism.exe", "/Online", "/Cleanup-Image", "/StartComponentCleanup", "/Quiet"].map(String::from).to_vec(),
                     },
@@ -1547,6 +1551,7 @@ pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
                     newest: 0,
                     last_used: None,
                     sims: None,
+                    keep: None,
                     action: Action::AdminCommand { argv: ["powercfg", "/hibernate", "off"].map(String::from).to_vec() },
                 });
             }
@@ -1562,6 +1567,7 @@ pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
                     newest: r.last_used,
                     last_used: Some(r.last_used),
                     sims: Some(r.sims),
+                    keep: None,
                     action: Action::Command {
                         argv: ["/usr/bin/xcrun", "simctl", "runtime", "delete", &r.id].map(String::from).to_vec(),
                     },
@@ -1610,6 +1616,7 @@ pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
                 newest: n.newest,
                 last_used: last_used.get(&c).copied(),
                 sims: None,
+                keep: None,
                 action,
             });
         }
@@ -1636,6 +1643,75 @@ pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
         (a.level == Review).cmp(&(b.level == Review)).then(b.size.cmp(&a.size))
     });
     out
+}
+
+pub const DUPLICATES: &str = "duplicates";
+
+/// Add the result of a duplicate search to the recommendations. A copy that
+/// was also listed as a large old file moves here: there is a better reason
+/// to remove it, and an item belongs to one recommendation only.
+pub fn add_duplicates(tree: &Tree, recs: &mut Vec<Recommendation>, groups: &[crate::dupes::Group]) {
+    let mut items = Vec::new();
+    for g in groups {
+        if tree.node(g.keep.id).is_removed() {
+            continue;
+        }
+        for m in &g.copies {
+            let n = tree.node(m.id);
+            if n.is_removed() {
+                continue;
+            }
+            items.push(Item {
+                id: m.id,
+                path: tree.display(m.id),
+                label: None,
+                size: n.size,
+                files: 1,
+                newest: n.newest,
+                last_used: None,
+                sims: None,
+                keep: Some(tree.display(g.keep.id)),
+                action: Action::Remove,
+            });
+        }
+    }
+    if items.is_empty() {
+        return;
+    }
+    let ids: HashSet<u32> = items.iter().map(|it| it.id).collect();
+    for r in recs.iter_mut().filter(|r| r.id == BIG_OLD_RULE.id) {
+        r.items.retain(|it| !ids.contains(&it.id));
+        r.size = r.items.iter().map(|it| it.size).sum();
+    }
+    recs.retain(|r| !r.items.is_empty());
+    recs.push(Recommendation {
+        id: DUPLICATES,
+        level: Review,
+        title_th: "ไฟล์ซ้ำ",
+        title_en: "Duplicate files",
+        desc_th: "ไฟล์ที่เนื้อหาเหมือนกันทุกไบต์กับอีกไฟล์หนึ่ง ใต้แต่ละรายการบอกไฟล์ที่เก็บไว้ ซึ่งแอปไม่ลบให้",
+        desc_en: "Files whose content is byte-for-byte the same as another file. Each item names the file that stays, which the app does not remove.",
+        hint: "",
+        command: None,
+        size: items.iter().map(|it| it.size).sum(),
+        items,
+    });
+    recs.sort_by(|a, b| (a.level == Review).cmp(&(b.level == Review)).then(b.size.cmp(&a.size)));
+}
+
+/// Files a duplicate search may read: the user's own files that no other
+/// recommendation already covers (alone or inside a folder it lists).
+pub fn duplicate_candidates(tree: &Tree, recs: &[Recommendation]) -> Vec<u32> {
+    let taken: HashSet<u32> = recs
+        .iter()
+        .filter(|r| r.id != BIG_OLD_RULE.id && r.id != DUPLICATES)
+        .flat_map(|r| &r.items)
+        .map(|it| it.id)
+        .collect();
+    user_files(tree)
+        .into_iter()
+        .filter(|&c| !taken.contains(&c) && !tree.ancestors(c).any(|a| taken.contains(&a)) && (cfg!(windows) || owned_by_me(tree, &tree.path(c))))
+        .collect()
 }
 
 /// node id -> (recommendation index, level) for every item.

@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 
 use crate::category::KEYS;
 use crate::clean::{self, Mode, ScriptGroup};
+use crate::dupes::Stamp;
 use crate::rules::{self, Action, Item, Level, Recommendation, VIRTUAL};
 use crate::scan::{self, Progress};
 use crate::sysinfo::{self, SysInfo};
@@ -42,12 +43,24 @@ pub(crate) struct State {
     started: Option<Instant>,
     scan_ms: u64,
     error: Option<String>,
+    /// Result of the last duplicate search on this tree.
+    dupes: Vec<crate::dupes::Group>,
+    dupes_ran: bool,
+}
+
+/// What must still be true when a duplicate is removed.
+#[derive(Clone)]
+struct DupeGuard {
+    keep: PathBuf,
+    keep_stamp: Stamp,
+    stamp: Stamp,
 }
 
 impl State {
     fn refresh(&mut self) {
         if let Some(tree) = &self.tree {
             self.recs = rules::recommend(tree, &self.sys);
+            rules::add_duplicates(tree, &mut self.recs, &self.dupes);
             self.items = rules::item_index(&self.recs);
             self.contains = rules::containers(tree, &self.recs);
         }
@@ -57,6 +70,32 @@ impl State {
         let &(r, _) = self.items.get(&id)?;
         self.recs[r].items.iter().find(|it| it.id == id)
     }
+
+    /// `None` for anything that is not a duplicate. For a duplicate: what to
+    /// check right before removing it, or `Err` when removing it together
+    /// with `batch` could leave no copy at all.
+    fn dupe_guard(&self, id: u32, batch: &[u32]) -> Option<Result<DupeGuard, ()>> {
+        let &(r, _) = self.items.get(&id)?;
+        if self.recs[r].id != rules::DUPLICATES {
+            return None;
+        }
+        let tree = self.tree.as_ref()?;
+        let found = self.dupes.iter().find_map(|g| g.copies.iter().find(|m| m.id == id).map(|m| (g, m)));
+        Some(match found {
+            Some((g, m)) if !batch.iter().any(|&b| tree.is_under(g.keep.id, b)) => {
+                Ok(DupeGuard { keep: g.keep.path.clone(), keep_stamp: g.keep.stamp, stamp: m.stamp })
+            }
+            _ => Err(()),
+        })
+    }
+}
+
+/// A duplicate search in the background.
+#[derive(Default)]
+struct DupeJob {
+    running: bool,
+    cancelled: bool,
+    prog: Arc<crate::dupes::Progress>,
 }
 
 #[derive(Default, Clone, Serialize)]
@@ -120,6 +159,9 @@ pub struct App {
     state: Arc<Mutex<State>>,
     prog: Arc<Progress>,
     clean: Arc<Mutex<CleanStatus>>,
+    dupe: Arc<Mutex<DupeJob>>,
+    /// Goes up with every scan, so a search that outlives its tree is dropped.
+    generation: Arc<AtomicU64>,
     mem: Mutex<crate::memory::Memory>,
     apps: crate::apps::Apps,
     ai: crate::ai::Ai,
@@ -290,6 +332,8 @@ impl App {
             state: Arc::new(Mutex::new(State::default())),
             prog: Arc::new(Progress::default()),
             clean: Arc::new(Mutex::new(CleanStatus::default())),
+            dupe: Arc::new(Mutex::new(DupeJob::default())),
+            generation: Arc::new(AtomicU64::new(0)),
             mem: Mutex::new(crate::memory::Memory::default()),
             ai: crate::ai::Ai::default(),
         }
@@ -312,6 +356,12 @@ impl App {
             "overview" => self.overview(),
             "node" => self.node(arg_u32(args, "id").unwrap_or(0)),
             "recommendations" => Ok(json!(lock(&self.state).recs)),
+            "dupes_start" => self.start_dupes(),
+            "dupes_status" => Ok(self.dupes_status()),
+            "dupes_stop" => {
+                lock(&self.dupe).prog.cancel.store(true, Relaxed);
+                Ok(json!({}))
+            }
             "script" => self.script(&arg_ids(args), args.get("lang").and_then(Value::as_str) != Some("en")),
             "clean" => {
                 let mode = match args.get("mode").and_then(Value::as_str) {
@@ -410,7 +460,77 @@ impl App {
         }
         *lock(&self.target) = next;
         *st = State::default();
+        self.new_generation();
         Ok(())
+    }
+
+    /// What is in memory is about to describe something else: stop and
+    /// forget a duplicate search on it.
+    fn new_generation(&self) {
+        self.generation.fetch_add(1, Relaxed);
+        let mut job = lock(&self.dupe);
+        job.prog.cancel.store(true, Relaxed);
+        job.cancelled = false;
+    }
+
+    /// Look for identical files among the user's own files of the last scan.
+    fn start_dupes(&self) -> Result<Value, String> {
+        let st = lock(&self.state);
+        if st.phase != Phase::Ready {
+            return Err("busy".into());
+        }
+        let tree = st.tree.as_ref().ok_or("not scanned yet")?;
+        let mut job = lock(&self.dupe);
+        if job.running {
+            return Ok(json!({ "started": false }));
+        }
+        let files: Vec<(u32, PathBuf)> =
+            rules::duplicate_candidates(tree, &st.recs).into_iter().map(|id| (id, tree.path(id))).collect();
+        let prog = Arc::new(crate::dupes::Progress::default());
+        *job = DupeJob { running: true, cancelled: false, prog: prog.clone() };
+        let generation = self.generation.load(Relaxed);
+        let (state, dupe, current) = (self.state.clone(), self.dupe.clone(), self.generation.clone());
+        std::thread::spawn(move || {
+            let sets = crate::dupes::find(files, &prog);
+            let mut st = lock(&state);
+            let mut job = lock(&dupe);
+            if !Arc::ptr_eq(&job.prog, &prog) {
+                return;
+            }
+            job.running = false;
+            // A scan that started meanwhile owns the state now.
+            let same_tree = current.load(Relaxed) == generation && st.phase != Phase::Scanning;
+            match (sets, st.tree.as_ref()) {
+                (Some(sets), Some(tree)) if same_tree => {
+                    st.dupes = crate::dupes::choose(tree, sets);
+                    st.dupes_ran = true;
+                    st.refresh();
+                }
+                (None, _) if same_tree => job.cancelled = true,
+                _ => {}
+            }
+        });
+        Ok(json!({ "started": true }))
+    }
+
+    fn dupes_status(&self) -> Value {
+        let (ran, copies, size) = {
+            let st = lock(&self.state);
+            let rec = st.recs.iter().find(|r| r.id == rules::DUPLICATES);
+            (st.dupes_ran, rec.map_or(0, |r| r.items.len()), rec.map_or(0, |r| r.size))
+        };
+        let job = lock(&self.dupe);
+        json!({
+            "running": job.running,
+            "cancelled": job.cancelled,
+            "ran": ran,
+            "stage": job.prog.stage.load(Relaxed),
+            "files": job.prog.files.load(Relaxed),
+            "done": job.prog.done.load(Relaxed),
+            "total": job.prog.total.load(Relaxed),
+            "copies": copies,
+            "size": size,
+        })
     }
 
     fn start_scan(&self) -> Result<Value, String> {
@@ -430,6 +550,7 @@ impl App {
             st.started = Some(Instant::now());
             st.error = None;
         }
+        self.new_generation();
         self.prog.reset();
         let target = lock(&self.target).clone();
         let (state, prog, home) = (self.state.clone(), self.prog.clone(), self.home.clone());
@@ -460,6 +581,8 @@ impl App {
                 Ok(tree) => {
                     st.tree = Some(tree);
                     st.sys = sys;
+                    st.dupes.clear();
+                    st.dupes_ran = false;
                     st.refresh();
                     st.scan_ms = ms;
                 }
@@ -691,7 +814,7 @@ impl App {
             let items: Vec<(String, u64)> = r
                 .items
                 .iter()
-                .filter(|it| ids.contains(&it.id))
+                .filter(|it| ids.contains(&it.id) && !matches!(st.dupe_guard(it.id, ids), Some(Err(()))))
                 .map(|it| (self.shell_line(tree, it), it.size))
                 .collect();
             if items.is_empty() {
@@ -714,6 +837,7 @@ impl App {
             size: u64,
             files: u64,
             action: Action,
+            dupe: Option<Result<DupeGuard, ()>>,
         }
         let jobs: Vec<Job> = {
             let mut st = lock(&self.state);
@@ -722,7 +846,7 @@ impl App {
             }
             let tree = st.tree.as_ref().ok_or("not scanned yet")?;
             let mut jobs = Vec::new();
-            for id in ids {
+            for &id in &ids {
                 // Only things this app itself recommended can be removed.
                 let Some(it) = st.item(id) else { continue };
                 let path = if id >= VIRTUAL { PathBuf::from(&it.path) } else { tree.path(id) };
@@ -734,7 +858,7 @@ impl App {
                     }
                 }
                 let files = if id < VIRTUAL { tree.node(id).files } else { 0 };
-                jobs.push(Job { id, path, size: it.size, files, action: it.action.clone() });
+                jobs.push(Job { id, path, size: it.size, files, action: it.action.clone(), dupe: st.dupe_guard(id, &ids) });
             }
             if jobs.is_empty() {
                 return Err("nothing to clean".into());
@@ -773,6 +897,30 @@ impl App {
 
             for j in jobs.iter().filter(|j| j.action != Action::Admin) {
                 lock(&status).current = j.path.display().to_string();
+                // A duplicate goes only while the file it duplicates is
+                // still there and neither has changed since they were read.
+                let why = match &j.dupe {
+                    None => None,
+                    Some(Err(())) => Some(if thai {
+                        "ไม่ได้ลบ เพราะไฟล์ที่เหมือนกันถูกเลือกให้ลบด้วย จะไม่เหลือสำเนาเลย"
+                    } else {
+                        "not removed: the identical file was selected too, and no copy would be left"
+                    }),
+                    Some(Ok(g)) if Stamp::of(&g.keep) != Some(g.keep_stamp) || Stamp::of(&j.path) != Some(g.stamp) => {
+                        Some(if thai {
+                            "ไม่ได้ลบ เพราะไฟล์นี้หรือไฟล์ที่เหมือนกันเปลี่ยนไปหลังการค้นหา ให้ค้นหาไฟล์ซ้ำใหม่"
+                        } else {
+                            "not removed: this file or its twin changed after the search. Search for duplicates again"
+                        })
+                    }
+                    Some(Ok(_)) => None,
+                };
+                if let Some(why) = why {
+                    let mut cs = lock(&status);
+                    cs.errors.push(format!("{}: {why}", j.path.display()));
+                    cs.done += 1;
+                    continue;
+                }
                 let result = match &j.action {
                     Action::Command { argv } => Command::new(&argv[0])
                         .args(&argv[1..])
@@ -871,5 +1019,126 @@ mod target_tests {
         assert!(app.call("scan", &json!({ "target": "folder", "volume": "/Users" })).is_err());
         assert!(app.whole(), "the target did not change");
         assert_eq!(app.call("status", &json!({})).unwrap()["phase"], "idle", "and nothing was scanned");
+    }
+}
+
+#[cfg(test)]
+mod dupe_tests {
+    use super::*;
+    use crate::rules::fixtures::*;
+
+    fn wait(app: &App, what: &str) {
+        for _ in 0..600 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let done = match what {
+                "dupes" => app.call("dupes_status", &json!({})).unwrap()["running"] == false,
+                _ => app.call("status", &json!({})).unwrap()["phase"] == "ready",
+            };
+            if done {
+                return;
+            }
+        }
+        panic!("{what} did not finish");
+    }
+
+    /// Three identical old files and one different, scanned and searched.
+    fn searched(tag: &str) -> (PathBuf, App) {
+        let root = temp(tag);
+        big(&root.join("Movies/talk.mov"), 1, 400);
+        big(&root.join("Desktop/talk copy.mov"), 1, 400);
+        big(&root.join("Downloads/talk.mov"), 1, 400);
+        big(&root.join("Movies/other.mov"), 2, 400);
+        let app = App::new(Some(root.clone()));
+        assert!(app.call("dupes_start", &json!({})).is_err(), "nothing to search before a scan");
+        app.call("scan", &json!({})).unwrap();
+        wait(&app, "scan");
+        assert_eq!(app.call("dupes_status", &json!({})).unwrap()["ran"], false);
+        app.call("dupes_start", &json!({})).unwrap();
+        wait(&app, "dupes");
+        (root, app)
+    }
+
+    fn items(app: &App, rule: &str) -> Vec<Value> {
+        let recs = app.call("recommendations", &json!({})).unwrap();
+        recs.as_array().unwrap().iter().filter(|r| r["id"] == rule).flat_map(|r| r["items"].as_array().unwrap().clone()).collect()
+    }
+
+    fn id_of(items: &[Value], ends: &str) -> u64 {
+        items.iter().find(|it| it["path"].as_str().unwrap().ends_with(ends)).unwrap_or_else(|| panic!("no {ends}"))["id"].as_u64().unwrap()
+    }
+
+    fn clean(app: &App, ids: &[u64]) -> Vec<String> {
+        app.call("clean", &json!({ "items": ids, "mode": "delete", "lang": "en" })).unwrap();
+        wait(app, "clean");
+        let st = app.call("status", &json!({})).unwrap();
+        st["clean"]["errors"].as_array().unwrap().iter().map(|e| e.as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn copies_are_listed_with_the_file_that_stays() {
+        let (root, app) = searched("api-dupes");
+        let st = app.call("dupes_status", &json!({})).unwrap();
+        assert_eq!((&st["ran"], &st["copies"]), (&json!(true), &json!(2)), "{st}");
+        let dupes = items(&app, "duplicates");
+        assert_eq!(dupes.len(), 2);
+        for it in &dupes {
+            assert!(it["keep"].as_str().unwrap().ends_with("Movies/talk.mov"), "{it}");
+            assert!(!it["path"].as_str().unwrap().ends_with("Movies/talk.mov"));
+        }
+        // A copy is listed once: as a duplicate, not also as a large old file.
+        let old = items(&app, "big-old");
+        let mut names: Vec<&str> = old.iter().map(|it| it["path"].as_str().unwrap().rsplit('/').next().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, ["other.mov", "talk.mov"]);
+
+        // Removing both copies leaves the kept file, and the list empties.
+        let ids: Vec<u64> = dupes.iter().map(|it| it["id"].as_u64().unwrap()).collect();
+        assert!(clean(&app, &ids).is_empty());
+        assert!(root.join("Movies/talk.mov").exists());
+        assert!(!root.join("Desktop/talk copy.mov").exists() && !root.join("Downloads/talk.mov").exists());
+        assert!(items(&app, "duplicates").is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_copy_is_not_removed_together_with_the_file_it_duplicates() {
+        let (root, app) = searched("api-dupes-both");
+        let copy = id_of(&items(&app, "duplicates"), "Desktop/talk copy.mov");
+        let keeper = id_of(&items(&app, "big-old"), "Movies/talk.mov");
+        let errors = clean(&app, &[copy, keeper]);
+        assert!(errors.len() == 1 && errors[0].contains("no copy would be left"), "{errors:?}");
+        assert!(!root.join("Movies/talk.mov").exists(), "the file the user picked is gone");
+        assert!(root.join("Desktop/talk copy.mov").exists(), "its copy stayed");
+        // With the kept file gone the remaining copies are not duplicates of anything listed.
+        assert!(items(&app, "duplicates").is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_copy_is_not_removed_after_either_file_changed() {
+        let (root, app) = searched("api-dupes-changed");
+        let dupes = items(&app, "duplicates");
+        // The kept file is edited after the search: the copy is the only one with the old content.
+        std::fs::write(root.join("Movies/talk.mov"), vec![7u8; 5 * 1024 * 1024]).unwrap();
+        let errors = clean(&app, &[id_of(&dupes, "Desktop/talk copy.mov")]);
+        assert!(errors.len() == 1 && errors[0].contains("changed after the search"), "{errors:?}");
+        assert!(root.join("Desktop/talk copy.mov").exists());
+        // The kept file is deleted outside the app.
+        std::fs::remove_file(root.join("Movies/talk.mov")).unwrap();
+        let errors = clean(&app, &[id_of(&dupes, "Downloads/talk.mov")]);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(root.join("Downloads/talk.mov").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_new_scan_forgets_the_search() {
+        let (root, app) = searched("api-dupes-rescan");
+        assert_eq!(items(&app, "duplicates").len(), 2);
+        app.call("scan", &json!({})).unwrap();
+        wait(&app, "scan");
+        assert!(items(&app, "duplicates").is_empty());
+        assert_eq!(app.call("dupes_status", &json!({})).unwrap()["ran"], false);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
