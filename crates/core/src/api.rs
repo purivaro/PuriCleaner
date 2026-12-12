@@ -79,17 +79,37 @@ struct CleanStatus {
 enum Target {
     /// The system disk: home plus the system folders.
     Whole,
-    /// Another disk, by its mount point (always one from `volumes::list`).
-    Volume(PathBuf),
+    /// Another disk: its mount point and name (always one from `volumes::list`).
+    Volume(PathBuf, String),
     /// One folder, given when the program was started.
     Folder(PathBuf),
 }
 
 impl Target {
+    fn kind(&self) -> &'static str {
+        match self {
+            Target::Whole => "whole",
+            Target::Volume(..) => "volume",
+            Target::Folder(_) => "folder",
+        }
+    }
+
+    fn volume_name(&self) -> Option<&str> {
+        match self {
+            Target::Volume(_, name) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Another disk that is not connected any more.
+    fn gone(&self) -> bool {
+        matches!(self, Target::Volume(p, _) if crate::volumes::find(&p.to_string_lossy()).is_none())
+    }
+
     fn path(&self) -> Option<&Path> {
         match self {
             Target::Whole => None,
-            Target::Volume(p) | Target::Folder(p) => Some(p),
+            Target::Volume(p, _) | Target::Folder(p) => Some(p),
         }
     }
 }
@@ -103,12 +123,6 @@ pub struct App {
     mem: Mutex<crate::memory::Memory>,
     apps: crate::apps::Apps,
     ai: crate::ai::Ai,
-}
-
-/// A disk's name for display: the last part of its mount point, or the
-/// drive itself on Windows (`D:\`).
-fn volume_name(root: &Path) -> String {
-    root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -369,7 +383,7 @@ impl App {
     fn volumes(&self) -> Value {
         let target = lock(&self.target).clone();
         json!({
-            "target": match target { Target::Whole => "whole", Target::Volume(_) => "volume", Target::Folder(_) => "folder" },
+            "target": target.kind(),
             "current": target.path().map(|p| p.display().to_string()),
             "volumes": crate::volumes::list().iter().map(|v| json!({
                 "id": v.path.display().to_string(), "name": v.name, "total": v.total, "free": v.free,
@@ -386,7 +400,7 @@ impl App {
             "whole" => Target::Whole,
             "volume" => {
                 let v = crate::volumes::find(volume.ok_or("missing volume")?).ok_or("volume_gone")?;
-                Target::Volume(v.path)
+                Target::Volume(v.path, v.name)
             }
             _ => return Err(format!("unknown target: {target}")),
         };
@@ -406,7 +420,7 @@ impl App {
                 return Ok(json!({ "started": false }));
             }
             let target = lock(&self.target).clone();
-            if matches!(&target, Target::Volume(p) if crate::volumes::find(&p.to_string_lossy()).is_none()) {
+            if target.gone() {
                 // Ejected since the last scan: what is on screen describes
                 // a disk that is not there any more.
                 *st = State::default();
@@ -425,11 +439,17 @@ impl App {
             // while the disk walk runs.
             let whole_mac = target == Target::Whole;
             let sys_job = std::thread::spawn(move || sysinfo::gather(whole_mac));
-            let mut result = scan::scan(target.path(), matches!(target, Target::Volume(_)), &home, &prog);
-            // Ejected while it was being read: a half-read tree is not a result.
-            if matches!(&target, Target::Volume(p) if crate::volumes::find(&p.to_string_lossy()).is_none()) {
-                result = Err(std::io::Error::other("volume_gone"));
-                lock(&state).tree = None;
+            let is_volume = matches!(target, Target::Volume(..));
+            let mut result = scan::scan(target.path(), is_volume, &home, &prog);
+            if is_volume {
+                // Ejected while it was being read, or the system would not
+                // let us in at all: an empty or half-read map is not a result.
+                let denied = result.as_ref().is_ok_and(|t| t.node(0).flags & crate::tree::flag::UNREADABLE != 0);
+                let why = if target.gone() { Some("volume_gone") } else if denied { Some("volume_unreadable") } else { None };
+                if let Some(why) = why {
+                    result = Err(std::io::Error::other(why));
+                    lock(&state).tree = None;
+                }
             }
             // Time the disk walk only, not the wait for DISM / simctl.
             let ms = t0.elapsed().as_millis() as u64;
@@ -452,7 +472,9 @@ impl App {
 
     fn status(&self) -> Value {
         let st = lock(&self.state);
+        let target = lock(&self.target).clone();
         json!({
+            "target": { "kind": target.kind(), "id": target.path().map(|p| p.display().to_string()), "name": target.volume_name() },
             "phase": st.phase,
             "error": st.error,
             "files": self.prog.files.load(Relaxed),
@@ -486,8 +508,8 @@ impl App {
         Ok(json!({
             "root": tree.display(0),
             "whole_mac": target == Target::Whole,
-            "target": match target { Target::Whole => "whole", Target::Volume(_) => "volume", Target::Folder(_) => "folder" },
-            "volume_name": tree.volume.then(|| volume_name(&tree.root)),
+            "target": target.kind(),
+            "volume_name": target.volume_name(),
             "os": std::env::consts::OS,
             "disk_total": total,
             "disk_free": free,

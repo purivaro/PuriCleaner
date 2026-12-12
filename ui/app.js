@@ -243,6 +243,7 @@ const I18N = {
     disk_none: 'ไม่พบดิสก์อื่นที่ต่ออยู่ เสียบดิสก์แล้วเปิดเมนูนี้อีกครั้ง',
     disk_gone: 'ไม่พบดิสก์นี้แล้ว อาจถูกถอดออกไป',
     disk_busy: 'รอให้งานที่ทำอยู่เสร็จก่อน แล้วค่อยเปลี่ยนดิสก์',
+    disk_unreadable: 'ระบบไม่ให้อ่านดิสก์ {name} เปิด System Settings › Privacy & Security › Files and Folders แล้วอนุญาต Puri Cleaner ที่ Removable Volumes จากนั้นลองใหม่',
     disk_back: 'สแกนเครื่องนี้แทน',
     scanning_disk: 'กำลังสแกน {name}…',
     explorer_sub_disk: 'ดิสก์ {name} ขนาดกล่องตามพื้นที่ที่ใช้ คลิกเพื่อเปิดดูข้างใน',
@@ -547,6 +548,7 @@ const I18N = {
     disk_none: 'No other disks are connected. Plug one in and open this menu again.',
     disk_gone: 'That disk is no longer connected.',
     disk_busy: 'Wait for the current job to finish before changing disks.',
+    disk_unreadable: 'The system would not let Puri Cleaner read {name}. Open System Settings › Privacy & Security › Files and Folders, allow Removable Volumes for Puri Cleaner, then try again.',
     disk_back: 'Scan this computer instead',
     scanning_disk: 'Scanning {name}…',
     explorer_sub_disk: 'Disk {name}, sized by space used. Click a tile to open it.',
@@ -698,6 +700,7 @@ const I18N_WIN = {
     lg_system: 'Windows และอื่น ๆ',
     reveal: 'เปิดใน File Explorer',
     this_mac: 'PC เครื่องนี้',
+    disk_unreadable: 'Windows ไม่ให้อ่านไดรฟ์ {name} ลองเปิด Puri Cleaner แบบผู้ดูแลระบบแล้วสแกนใหม่',
     macos_tile: 'ไฟล์ระบบและพื้นที่ที่อ่านไม่ได้',
     macos_tip: 'pagefile.sys, hiberfil.sys, จุดคืนค่าระบบ (System Restore) และโฟลเดอร์ที่ต้องใช้สิทธิ์ผู้ดูแลระบบถึงจะอ่านได้ ถ้าเปิดโปรแกรมแบบ Run as administrator จะเห็นละเอียดขึ้น',
     note_admin: 'อยู่นอกโฟลเดอร์ผู้ใช้ Windows จะขอสิทธิ์ผู้ดูแลระบบ (UAC) และจะลบถาวรเสมอ',
@@ -743,6 +746,7 @@ const I18N_WIN = {
     lg_system: 'Windows & other',
     reveal: 'Show in File Explorer',
     this_mac: 'This PC',
+    disk_unreadable: 'Windows would not let Puri Cleaner read {name}. Try running Puri Cleaner as administrator, then scan again.',
     macos_tile: 'System files & unreadable space',
     macos_tip: 'pagefile.sys, hiberfil.sys, System Restore points and folders that need administrator rights to read. Run as administrator to see more.',
     note_admin: 'Outside your user folder: Windows will ask for administrator permission (UAC), and they are always deleted permanently.',
@@ -1327,7 +1331,14 @@ async function startScan() {
 function showScanError(msg) {
   const box = $('#scanError');
   box.hidden = false;
-  box.innerHTML = esc(msg === 'volume_gone' ? t('disk_gone') : t('scan_failed', { msg })) + ' <button class="btn btn-sm" id="retryBtn">' + esc(t('retry')) + '</button>';
+  const known = { volume_gone: 'disk_gone', volume_unreadable: 'disk_unreadable' }[msg];
+  if (known) {
+    // Nothing was read: do not leave the last scan's numbers on screen.
+    $('#scanBytes').textContent = fmt(0);
+    $('#scanFiles').textContent = '0';
+    $('#scanPath').textContent = '\u00a0';
+  }
+  box.innerHTML = esc(known ? t(known, { name: S.disk.name }) : t('scan_failed', { msg })) + ' <button class="btn btn-sm" id="retryBtn">' + esc(t('retry')) + '</button>';
   $('#retryBtn').onclick = startScan;
   offerThisComputer(box);
 }
@@ -1734,19 +1745,13 @@ function hideTooltip() { $('#tooltip').hidden = true; }
 const DISK_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.5" width="14" height="11" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.4 11.5h13.2" stroke="currentColor" stroke-width="1.6"/><circle cx="14" cy="13.6" r=".9" fill="currentColor"/></svg>';
 const TICK_ICON = '<svg class="tick" viewBox="0 0 20 20" aria-hidden="true"><path d="m4.5 10.5 3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-async function loadDisk() {
-  try {
-    const v = await api('volumes');
-    const cur = v.volumes.find(x => x.id === v.current);
-    S.disk = { target: v.target, id: v.current, name: cur ? cur.name : (v.current || '') };
-    return v;
-  } catch (_) {
-    return { target: S.disk.target, current: S.disk.id, volumes: [] };
-  }
-}
-
 async function openDiskMenu() {
-  const v = await loadDisk();
+  let v;
+  try {
+    v = await api('volumes');
+  } catch (_) {
+    v = { target: S.disk.target, current: S.disk.id, volumes: [] };
+  }
   const m = $('#menu');
   m.innerHTML = '';
   m.classList.add('menu-disks');
@@ -2787,9 +2792,9 @@ async function boot() {
   bind();
   upInit();
   try {
-    await loadDisk();
-    renderStatic();
     const s = await api('status');
+    if (s.target) S.disk = { target: s.target.kind, id: s.target.id, name: s.target.name || '' };
+    renderStatic();
     if (s.phase === 'ready' || s.phase === 'cleaning') {
       showScanScreen(false);
       await loadAll(0);

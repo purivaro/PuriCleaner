@@ -1,5 +1,7 @@
 //! Other disks that can be scanned besides the system disk: external and
-//! secondary internal volumes that are local and writable.
+//! secondary internal volumes that are local and writable. On Windows only
+//! fixed drives for now: a removable drive may have no Recycle Bin, and
+//! "move to the Recycle Bin" there could delete for good.
 //!
 //! Left out on purpose: the system volume itself (that is the whole-computer
 //! scan), network shares (slow, and not this computer's space), read-only
@@ -77,7 +79,6 @@ pub fn list() -> Vec<Volume> {
 pub fn list() -> Vec<Volume> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW};
-    const DRIVE_REMOVABLE: u32 = 2;
     const DRIVE_FIXED: u32 = 3;
     const FILE_READ_ONLY_VOLUME: u32 = 0x0008_0000;
     let system = crate::scan::system_root();
@@ -94,7 +95,7 @@ pub fn list() -> Vec<Volume> {
         }
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
         let kind = unsafe { GetDriveTypeW(wide.as_ptr()) };
-        if kind != DRIVE_FIXED && kind != DRIVE_REMOVABLE {
+        if kind != DRIVE_FIXED {
             continue;
         }
         let mut label = [0u16; 261];
