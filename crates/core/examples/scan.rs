@@ -46,7 +46,7 @@ fn main() {
     for r in recs.as_array().unwrap() {
         if r["id"] == show.as_str() {
             for it in r["items"].as_array().unwrap() {
-                println!("   {:>10}  last_used={}  {}  {}", fmt_size(it["size"].as_u64().unwrap()), it["last_used"], it["label"], it["action"]);
+                println!("   {:>10}  last_used={}  {}  {}  {}", fmt_size(it["size"].as_u64().unwrap()), it["last_used"], it["label"], it["action"], it["path"]);
             }
         }
         println!(
