@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Builds every app icon from src-tauri/icon-source.png (1024x1024, transparent PNG).
-# The source was drawn with Gemini Nano Banana 3 (concept B1, Dec 2026).
+# The source is the "treemap P" (concept 6A, Dec 2026): treemap tiles of the app
+# arranged into a P, the striped green tile = space that can be cleaned. Drawn as SVG,
+# then given depth with gpt-image-2.6.
 # Needs ImageMagick (magick) and, for .icns, macOS iconutil.
 set -euo pipefail
 cd "$(dirname "$0")/.."
