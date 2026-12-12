@@ -2410,7 +2410,7 @@ dependencies = [
 
 [[package]]
 name = "puri-cleaner"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "puri_core",
  "serde_json",
@@ -2420,7 +2420,7 @@ dependencies = [
 
 [[package]]
 name = "puri-cleaner-web"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "puri_core",
  "serde_json",
@@ -2429,13 +2429,14 @@ dependencies = [
 
 [[package]]
 name = "puri_core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "libc",
  "rayon",
  "serde",
  "serde_json",
  "sysinfo",
+ "tiny_http",
  "trash",
  "windows-sys 0.59.0",
 ]
