@@ -330,6 +330,15 @@ const I18N = {
     big_none: 'ไม่มีไฟล์ของคุณที่ใหญ่กว่า {min} และไม่ได้แก้ไขเกิน 6 เดือน ลองเลือกขนาดที่เล็กลง',
     big_none_min: 'ไม่มีไฟล์ของคุณที่ใหญ่กว่า {min} และไม่ได้แก้ไขเกิน 6 เดือน',
     big_busy: 'รอให้งานที่ทำอยู่เสร็จก่อน แล้วเลือกขนาดอีกครั้ง',
+    across_title: 'เทียบกับดิสก์อื่น',
+    across_note: 'หาไฟล์บนดิสก์ที่สแกนอยู่ซึ่งมีอยู่ในดิสก์อื่นแล้ว ดิสก์นั้นถูกอ่านอย่างเดียว แอปไม่ลบหรือแก้อะไรในนั้น',
+    across_start: 'เทียบ',
+    across_again: 'เทียบอีกครั้ง',
+    across_walk: 'กำลังดูรายชื่อไฟล์ใน {disk} {n} ไฟล์',
+    across_found: 'พบ {n} ไฟล์ รวม {size} ที่มีอยู่ใน {disk} แล้ว',
+    across_none: 'ไม่มีไฟล์ที่ใหญ่กว่า 4 MB ซ้ำกับไฟล์ใน {disk}',
+    across_gone: 'ไม่พบดิสก์นั้นแล้ว ต่อดิสก์แล้วลองอีกครั้ง',
+    across_disk: 'ดิสก์ที่จะเทียบ',
     dupes_title: 'ค้นหาไฟล์ซ้ำ',
     dupes_note: 'เทียบเนื้อหาไฟล์ของคุณที่ใหญ่กว่า 4 MB ว่ามีไฟล์ไหนเหมือนกันทุกไบต์ ไม่ลบอะไรจนกว่าคุณจะเลือกเอง',
     dupes_start: 'ค้นหา',
@@ -654,6 +663,15 @@ const I18N = {
     big_none: 'None of your files is over {min} and unmodified for 6+ months. Try a smaller size.',
     big_none_min: 'None of your files is over {min} and unmodified for 6+ months.',
     big_busy: 'Wait for the current job to finish, then choose the size again.',
+    across_title: 'Compare with another disk',
+    across_note: 'Finds files on the scanned disk that another disk already holds. That disk is only read: nothing on it is removed or changed.',
+    across_start: 'Compare',
+    across_again: 'Compare again',
+    across_walk: 'Listing the files on {disk}: {n}',
+    across_found: '{n} files ({size}) that {disk} already holds',
+    across_none: 'No file over 4 MB is also on {disk}.',
+    across_gone: 'That disk is no longer there. Connect it and try again.',
+    across_disk: 'Disk to compare with',
     dupes_title: 'Find duplicate files',
     dupes_note: 'Compares the content of your files over 4 MB to find ones that are byte-for-byte the same. Nothing is removed until you choose.',
     dupes_start: 'Search',
@@ -1429,8 +1447,11 @@ async function pollScan() {
 /* ─── Loading ─────────────────────────────────────────────────── */
 
 async function loadAll(nodeId) {
-  let [overview, recs, dupes, big] = await Promise.all([
-    api('overview'), api('recommendations'), api('dupes_status').catch(() => null), api('big_min').catch(() => null)]);
+  let [overview, recs, dupes, big, vols] = await Promise.all([
+    api('overview'), api('recommendations'), api('dupes_status').catch(() => null), api('big_min').catch(() => null),
+    api('volumes').catch(() => null)]);
+  // Disks to compare with: every other one that is connected now.
+  S.others = vols ? vols.volumes.filter(v => !(vols.target === 'volume' && vols.current === v.id)) : [];
   // The size chosen earlier is remembered here; the program starts at its default.
   const wanted = Number(keep('bigMin'));
   if (big && wanted && wanted !== big.mb && big.levels.includes(wanted)) {
@@ -1962,6 +1983,7 @@ function renderRecs() {
   }
   if (S.big && S.overview && S.overview.target !== 'volume') list.append(bigRow());
   if (S.dupes) list.append(dupesRow());
+  if (S.dupes && S.others && S.others.length) list.append(acrossRow());
   renderFoot();
 }
 
@@ -2002,8 +2024,10 @@ async function setBigMin(mb) {
 function dupesRow() {
   const d = S.dupes;
   const row = el('div', 'dupes');
+  row.dataset.row = 'within';
+  const mine = d.mode !== 'across';
   let title = t('dupes_title'), note = t('dupes_note'), btn = t('dupes_start'), bar = '';
-  if (d.running) {
+  if (d.running && mine) {
     note = d.stage < 2
       ? t('dupes_stage1', { n: num(d.files) })
       : t('dupes_stage2', { done: fmt(d.done), total: fmt(d.total) });
@@ -2015,24 +2039,66 @@ function dupesRow() {
     if (found) note = t('dupes_found', { n: num(found.items.length), size: fmt(found.size) });
     else { title = t('dupes_none_t'); note = t('dupes_none'); }
     btn = t('dupes_again');
-  } else if (d.cancelled) {
+  } else if (d.cancelled && mine) {
     note = t('dupes_stopped');
   }
   row.innerHTML = `
     <div class="dupes-main"><div class="rec-title">${esc(title)}</div><div class="dupes-note">${esc(note)}</div>${bar}</div>
     <button class="btn btn-sm">${esc(btn)}</button>`;
-  $('button', row).onclick = d.running ? stopDupes : startDupes;
+  const b = $('button', row);
+  b.disabled = d.running && !mine;
+  b.onclick = d.running ? stopDupes : () => startDupes();
   return row;
 }
 
-async function startDupes() {
+/* The same search against another disk, which is only read. */
+
+function acrossRow() {
+  const d = S.dupes;
+  const row = el('div', 'dupes');
+  row.dataset.row = 'across';
+  const mine = d.mode === 'across';
+  if (!S.others.some(v => v.id === S.acrossDisk)) S.acrossDisk = S.others[0].id;
+  const name = (S.others.find(v => v.id === S.acrossDisk) || {}).name || '';
+  let note = t('across_note'), btn = t('across_start'), bar = '';
+  if (d.running && mine) {
+    note = d.stage < 2
+      ? t('across_walk', { disk: name, n: num(d.files) })
+      : t('dupes_stage2', { done: fmt(d.done), total: fmt(d.total) });
+    const pct = d.stage < 2 || !d.total ? 0 : Math.min(100, d.done / d.total * 100);
+    bar = `<div class="dupes-bar${d.stage < 2 ? ' busy' : ''}"><i style="width:${pct.toFixed(1)}%"></i></div>`;
+    btn = t('dupes_stop');
+  } else if (d.across) {
+    note = d.across.copies
+      ? t('across_found', { n: num(d.across.copies), size: fmt(d.across.size), disk: d.across.disk })
+      : t('across_none', { disk: d.across.disk });
+    btn = t('across_again');
+  } else if (d.cancelled && mine) {
+    note = t('dupes_stopped');
+  }
+  const pick = d.running ? '' : `<label class="pick pick-wide"><select aria-label="${esc(t('across_disk'))}">${
+    S.others.map(v => `<option value="${esc(v.id)}"${v.id === S.acrossDisk ? ' selected' : ''}>${esc(v.name)}</option>`).join('')
+  }</select></label>`;
+  row.innerHTML = `
+    <div class="dupes-main"><div class="rec-title">${esc(t('across_title'))}</div><div class="dupes-note">${esc(note)}</div>${bar}${pick}</div>
+    <button class="btn btn-sm">${esc(btn)}</button>`;
+  const sel = $('select', row);
+  if (sel) sel.onchange = () => { S.acrossDisk = sel.value; };
+  const b = $('button', row);
+  b.disabled = d.running && !mine;
+  b.onclick = d.running ? stopDupes : () => startDupes(S.acrossDisk);
+  return row;
+}
+
+async function startDupes(volume) {
   try {
-    await api('dupes_start');
+    await api('dupes_start', volume ? { volume } : {});
     S.dupes = await api('dupes_status');
     renderRecs();
     watchDupes();
   } catch (e) {
-    toast(e.message === 'busy' ? t('dupes_busy') : t('err_generic', { msg: e.message }));
+    toast(e.message === 'busy' ? t('dupes_busy') : e.message === 'volume_gone' ? t('across_gone') : t('err_generic', { msg: e.message }));
+    if (e.message === 'volume_gone') try { await loadAll(S.node ? S.node.id : 0); } catch (_) { /* the list stays as it is */ }
   }
 }
 
@@ -2047,17 +2113,19 @@ function watchDupes() {
     try { d = await api('dupes_status'); } catch (_) { return; }
     S.dupes = d;
     if (d.running) {
-      const row = $('#recsList .dupes');
-      if (row) row.replaceWith(dupesRow());
+      const row = $(`#recsList .dupes[data-row="${d.mode === 'across' ? 'across' : 'within'}"]`);
+      if (row) row.replaceWith(d.mode === 'across' ? acrossRow() : dupesRow());
       return;
     }
     clearInterval(S.dupesTimer);
     S.dupesTimer = null;
-    if (d.ran) {
-      if (d.copies) toast(t('dupes_found', { n: num(d.copies), size: fmt(d.size) }));
-      try { await loadAll(S.node ? S.node.id : 0); } catch (_) { renderRecs(); }
-    } else {
+    if (d.cancelled) {
       renderRecs();
+    } else {
+      if (d.mode === 'across') {
+        if (d.across && d.across.copies) toast(t('across_found', { n: num(d.across.copies), size: fmt(d.across.size), disk: d.across.disk }));
+      } else if (d.copies) toast(t('dupes_found', { n: num(d.copies), size: fmt(d.size) }));
+      try { await loadAll(S.node ? S.node.id : 0); } catch (_) { renderRecs(); }
     }
   }, 600);
 }

@@ -62,6 +62,9 @@ pub struct Progress {
     pub cancel: AtomicBool,
 }
 
+/// The id of a file on another disk: it is not in the tree.
+pub const OUTSIDE: u32 = u32::MAX;
+
 struct Cand {
     id: u32,
     path: PathBuf,
@@ -222,6 +225,70 @@ where
 /// Sets of files (two or more in each) whose content is identical.
 /// `None` when it was cancelled.
 pub fn find(files: Vec<(u32, PathBuf)>, prog: &Progress) -> Option<Vec<Vec<Member>>> {
+    find_in(files, false, prog)
+}
+
+/// Like `find`, with files of another disk (id `OUTSIDE`) among `files`.
+/// Only sets with a file on each side are read and returned: what the other
+/// disk holds twice is not this search's business.
+pub fn find_across(files: Vec<(u32, PathBuf)>, prog: &Progress) -> Option<Vec<Vec<Member>>> {
+    find_in(files, true, prog)
+}
+
+/// In a search across disks: is there a file on each side?
+fn both_sides(b: &[Cand]) -> bool {
+    b.iter().any(|c| c.id == OUTSIDE) && b.iter().any(|c| c.id != OUTSIDE)
+}
+
+/// The files under `root` whose length is one of `lens`. Hidden folders,
+/// trash folders and the inside of packages are left out, and no link is
+/// followed. `None` when it was cancelled.
+pub fn walk(root: &Path, lens: &HashSet<u64>, prog: &Progress) -> Option<Vec<PathBuf>> {
+    use crate::listing::Kind;
+    // A file's length is asked for one file at a time, which is slow in a
+    // folder of a hundred thousand thumbnails. What the folder listing gives
+    // for free is the space a file takes: far below the smallest length
+    // looked for, it cannot be one of them.
+    let least = lens.iter().min().copied().unwrap_or(0) / 4;
+    prog.stage.store(1, Relaxed);
+    let mut out = Vec::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = crate::listing::list(&dir) else { continue };
+        for e in entries {
+            if prog.cancel.load(Relaxed) {
+                return None;
+            }
+            let name = &*e.name;
+            match e.kind {
+                Kind::Dir => {
+                    let ext = name.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase()).unwrap_or_default();
+                    let skip = name.starts_with('.')
+                        || name.starts_with('$')
+                        || name == "System Volume Information"
+                        || name == "node_modules"
+                        || crate::rules::PACKAGE_EXT.contains(&ext.as_str());
+                    if !skip {
+                        dirs.push(dir.join(name));
+                    }
+                }
+                Kind::File if !name.starts_with('.') => {
+                    prog.files.fetch_add(1, Relaxed);
+                    if e.alloc >= least {
+                        let path = dir.join(name);
+                        if path.symlink_metadata().is_ok_and(|m| lens.contains(&m.len())) {
+                            out.push(path);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(out)
+}
+
+fn find_in(files: Vec<(u32, PathBuf)>, across: bool, prog: &Progress) -> Option<Vec<Vec<Member>>> {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(THREADS).build().ok()?;
     prog.stage.store(1, Relaxed);
 
@@ -241,19 +308,22 @@ pub fn find(files: Vec<(u32, PathBuf)>, prog: &Progress) -> Option<Vec<Vec<Membe
         by_len.entry(stamp.len).or_default().push(Cand { id, path, stamp });
         prog.files.fetch_add(1, Relaxed);
     }
-    let buckets: Vec<Vec<Cand>> = by_len.into_values().filter(|v| v.len() > 1).collect();
-    let buckets = split(buckets, &pool, |c| if prog.cancel.load(Relaxed) { None } else { sample(&c.path, c.stamp.len) });
+    let worth = |b: &Vec<Cand>| !across || both_sides(b);
+    let buckets: Vec<Vec<Cand>> = by_len.into_values().filter(|v| v.len() > 1 && worth(v)).collect();
+    let mut buckets = split(buckets, &pool, |c| if prog.cancel.load(Relaxed) { None } else { sample(&c.path, c.stamp.len) });
+    buckets.retain(worth);
     if prog.cancel.load(Relaxed) {
         return None;
     }
 
     prog.total.store(buckets.iter().flatten().map(|c| c.stamp.len).sum(), Relaxed);
     prog.stage.store(2, Relaxed);
-    let buckets = split(buckets, &pool, |c| {
+    let mut buckets = split(buckets, &pool, |c| {
         let d = digest(&c.path, prog)?;
         // Written to while it was being read: what we hashed is not the file.
         (Stamp::of(&c.path) == Some(c.stamp)).then_some(d)
     });
+    buckets.retain(worth);
     if prog.cancel.load(Relaxed) {
         return None;
     }
@@ -280,6 +350,24 @@ fn copy_name(name: &str) -> bool {
 /// Pick the file to keep in each set: not one that looks like a copy, not
 /// one in Downloads, then the oldest. Copies whose deletion would free
 /// nothing (APFS clones) are not offered.
+/// For sets found across disks: the file on the other disk stays, and every
+/// identical file in the tree is a copy of it.
+pub fn choose_across(tree: &Tree, sets: Vec<Vec<Member>>) -> Vec<Group> {
+    let mut out = Vec::new();
+    for set in sets {
+        let (mut outside, copies): (Vec<Member>, Vec<Member>) = set.into_iter().partition(|m| m.id == OUTSIDE);
+        outside.sort_by(|a, b| a.path.cmp(&b.path));
+        let Some(keep) = outside.into_iter().next() else { continue };
+        let copies: Vec<Member> =
+            copies.into_iter().filter(|m| private_size(&m.path).is_none_or(|p| p >= m.stamp.len / 2)).collect();
+        if !copies.is_empty() {
+            out.push(Group { keep, copies });
+        }
+    }
+    out.sort_by_key(|g| std::cmp::Reverse(g.copies.iter().map(|m| tree.node(m.id).size).sum::<u64>()));
+    out
+}
+
 pub fn choose(tree: &Tree, sets: Vec<Vec<Member>>) -> Vec<Group> {
     let downloads = tree.lookup("Downloads");
     let mut out = Vec::new();
@@ -353,6 +441,43 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn across_disks_only_sets_with_a_file_on_each_side_count() {
+        let root = temp("across-here");
+        let disk = temp("across-there");
+        big(&root.join("Movies/talk.mov"), 1, 30);
+        big(&root.join("Movies/talk again.mov"), 1, 30);
+        // Twice here, not on the other disk.
+        big(&root.join("Movies/local.mov"), 2, 30);
+        big(&root.join("Desktop/local.mov"), 2, 30);
+        big(&disk.join("Talks/talk.mov"), 1, 30);
+        // Twice on the other disk, not here.
+        big(&disk.join("Talks/a.mov"), 3, 30);
+        big(&disk.join("Talks/b.mov"), 3, 30);
+        // Places on the other disk that are not looked into.
+        big(&disk.join(".Trashes/501/local.mov"), 2, 30);
+        big(&disk.join("$RECYCLE.BIN/local.mov"), 2, 30);
+        big(&disk.join("Photos.photoslibrary/originals/local.mov"), 2, 30);
+        let tree = scan(&root);
+        let prog = Progress::default();
+        let mut files: Vec<(u32, PathBuf)> = crate::rules::user_files(&tree).into_iter().map(|id| (id, tree.path(id))).collect();
+        let lens = files.iter().map(|(_, p)| p.metadata().unwrap().len()).collect();
+        let there = walk(&disk, &lens, &prog).unwrap();
+        assert_eq!(there.len(), 3, "{there:?}");
+        files.extend(there.into_iter().map(|p| (OUTSIDE, p)));
+        let groups = choose_across(&tree, find_across(files, &prog).unwrap());
+        assert_eq!(groups.len(), 1);
+        assert!(groups[0].keep.id == OUTSIDE && groups[0].keep.path.ends_with("talk.mov"));
+        let mut copies: Vec<String> = groups[0].copies.iter().map(|m| tree.rel(m.id)).collect();
+        copies.sort();
+        assert_eq!(copies, ["Movies/talk again.mov", "Movies/talk.mov"]);
+
+        prog.cancel.store(true, Relaxed);
+        assert!(walk(&disk, &lens, &prog).is_none(), "stops when asked to");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&disk);
+    }
+
     #[test]
     fn two_names_for_one_file_are_not_copies() {
         let root = temp("dupes-link");
