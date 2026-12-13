@@ -2544,7 +2544,7 @@ dependencies = [
 
 [[package]]
 name = "puri-cleaner"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "puri_core",
  "serde",
@@ -2556,7 +2556,7 @@ dependencies = [
 
 [[package]]
 name = "puri-cleaner-web"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "puri_core",
  "serde_json",
@@ -2565,7 +2565,7 @@ dependencies = [
 
 [[package]]
 name = "puri_core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "libc",
  "rayon",
