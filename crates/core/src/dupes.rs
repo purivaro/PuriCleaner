@@ -244,33 +244,44 @@ fn both_sides(b: &[Cand]) -> bool {
 /// trash folders and the inside of packages are left out, and no link is
 /// followed. `None` when it was cancelled.
 pub fn walk(root: &Path, lens: &HashSet<u64>, prog: &Progress) -> Option<Vec<PathBuf>> {
+    use crate::listing::Kind;
+    // A file's length is asked for one file at a time, which is slow in a
+    // folder of a hundred thousand thumbnails. What the folder listing gives
+    // for free is the space a file takes: far below the smallest length
+    // looked for, it cannot be one of them.
+    let least = lens.iter().min().copied().unwrap_or(0) / 4;
     prog.stage.store(1, Relaxed);
     let mut out = Vec::new();
     let mut dirs = vec![root.to_path_buf()];
     while let Some(dir) = dirs.pop() {
-        if prog.cancel.load(Relaxed) {
-            return None;
-        }
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for e in entries.flatten() {
-            let Ok(kind) = e.file_type() else { continue };
-            let name = e.file_name();
-            let name = name.to_string_lossy();
-            if kind.is_dir() {
-                let ext = name.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase()).unwrap_or_default();
-                let skip = name.starts_with('.')
-                    || name.starts_with('$')
-                    || name == "System Volume Information"
-                    || name == "node_modules"
-                    || crate::rules::PACKAGE_EXT.contains(&ext.as_str());
-                if !skip {
-                    dirs.push(e.path());
+        let Ok(entries) = crate::listing::list(&dir) else { continue };
+        for e in entries {
+            if prog.cancel.load(Relaxed) {
+                return None;
+            }
+            let name = &*e.name;
+            match e.kind {
+                Kind::Dir => {
+                    let ext = name.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase()).unwrap_or_default();
+                    let skip = name.starts_with('.')
+                        || name.starts_with('$')
+                        || name == "System Volume Information"
+                        || name == "node_modules"
+                        || crate::rules::PACKAGE_EXT.contains(&ext.as_str());
+                    if !skip {
+                        dirs.push(dir.join(name));
+                    }
                 }
-            } else if kind.is_file() && !name.starts_with('.') {
-                prog.files.fetch_add(1, Relaxed);
-                if e.metadata().is_ok_and(|m| lens.contains(&m.len())) {
-                    out.push(e.path());
+                Kind::File if !name.starts_with('.') => {
+                    prog.files.fetch_add(1, Relaxed);
+                    if e.alloc >= least {
+                        let path = dir.join(name);
+                        if path.symlink_metadata().is_ok_and(|m| lens.contains(&m.len())) {
+                            out.push(path);
+                        }
+                    }
                 }
+                _ => {}
             }
         }
     }
