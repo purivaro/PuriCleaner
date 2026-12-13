@@ -324,6 +324,19 @@ const I18N = {
     fda_button: 'เปิดการตั้งค่า',
     recs_empty_t: 'สะอาดแล้ว',
     recs_empty: 'ไม่พบสิ่งที่ควรล้าง',
+    dupes_title: 'ค้นหาไฟล์ซ้ำ',
+    dupes_note: 'เทียบเนื้อหาไฟล์ของคุณที่ใหญ่กว่า 4 MB ว่ามีไฟล์ไหนเหมือนกันทุกไบต์ ไม่ลบอะไรจนกว่าคุณจะเลือกเอง',
+    dupes_start: 'ค้นหา',
+    dupes_again: 'ค้นหาอีกครั้ง',
+    dupes_stop: 'หยุด',
+    dupes_stage1: 'กำลังเทียบขนาดไฟล์ {n} ไฟล์',
+    dupes_stage2: 'กำลังอ่านไฟล์ที่ขนาดเท่ากัน {done} จาก {total}',
+    dupes_none_t: 'ไม่มีไฟล์ซ้ำ',
+    dupes_none: 'ในไฟล์ของคุณที่ใหญ่กว่า 4 MB',
+    dupes_stopped: 'หยุดการค้นหาแล้ว',
+    dupes_found: 'พบไฟล์ซ้ำ {n} ไฟล์ รวม {size}',
+    dupes_keep: 'เก็บไว้',
+    dupes_busy: 'รอให้งานที่ทำอยู่เสร็จก่อน แล้วค้นหาอีกครั้ง',
     script_title: 'สคริปต์ล้างพื้นที่',
     script_text: 'คัดลอกไปวางใน Terminal ได้ อ่านก่อนรันทุกครั้ง คำสั่ง rm -rf ลบถาวร ไม่ผ่านถังขยะ',
     copy: 'คัดลอก',
@@ -629,6 +642,19 @@ const I18N = {
     fda_button: 'Open Settings',
     recs_empty_t: 'All clean',
     recs_empty: 'Nothing worth cleaning was found.',
+    dupes_title: 'Find duplicate files',
+    dupes_note: 'Compares the content of your files over 4 MB to find ones that are byte-for-byte the same. Nothing is removed until you choose.',
+    dupes_start: 'Search',
+    dupes_again: 'Search again',
+    dupes_stop: 'Stop',
+    dupes_stage1: 'Comparing the sizes of {n} files',
+    dupes_stage2: 'Reading files of the same size: {done} of {total}',
+    dupes_none_t: 'No duplicate files',
+    dupes_none: 'Among your files over 4 MB.',
+    dupes_stopped: 'Search stopped.',
+    dupes_found: 'Duplicate files found: {n} ({size})',
+    dupes_keep: 'Kept',
+    dupes_busy: 'Wait for the current job to finish, then search again.',
     script_title: 'Cleanup script',
     script_text: 'Paste into Terminal. Always read it first: rm -rf deletes permanently and skips the Trash.',
     copy: 'Copy',
@@ -864,6 +890,8 @@ const S = {
   fdaHidden: false,
   firstLoad: true,
   disk: { target: 'whole', id: null, name: '' },   // what the scan covers
+  dupes: null,      // duplicate search: { running, ran, cancelled, stage, files, done, total }
+  dupesTimer: null,
 };
 
 function itemsOf(level) {
@@ -1389,9 +1417,11 @@ async function pollScan() {
 /* ─── Loading ─────────────────────────────────────────────────── */
 
 async function loadAll(nodeId) {
-  const [overview, recs] = await Promise.all([api('overview'), api('recommendations')]);
+  const [overview, recs, dupes] = await Promise.all([api('overview'), api('recommendations'), api('dupes_status').catch(() => null)]);
   S.overview = overview;
   S.recs = recs;
+  S.dupes = dupes;
+  if (dupes && dupes.running) watchDupes();
   const valid = new Set(itemsOf().map(i => i.id));
   for (const id of Array.from(S.sel)) if (!valid.has(id)) S.sel.delete(id);
   if (S.firstLoad) {
@@ -1908,7 +1938,73 @@ function renderRecs() {
       list.append(row);
     }
   }
+  if (S.dupes) list.append(dupesRow());
   renderFoot();
+}
+
+/* Duplicate search: started by hand, because it reads file contents. */
+
+function dupesRow() {
+  const d = S.dupes;
+  const row = el('div', 'dupes');
+  let title = t('dupes_title'), note = t('dupes_note'), btn = t('dupes_start'), bar = '';
+  if (d.running) {
+    note = d.stage < 2
+      ? t('dupes_stage1', { n: num(d.files) })
+      : t('dupes_stage2', { done: fmt(d.done), total: fmt(d.total) });
+    const pct = d.stage < 2 || !d.total ? 0 : Math.min(100, d.done / d.total * 100);
+    bar = `<div class="dupes-bar${d.stage < 2 ? ' busy' : ''}"><i style="width:${pct.toFixed(1)}%"></i></div>`;
+    btn = t('dupes_stop');
+  } else if (d.ran) {
+    const found = S.recs.find(r => r.id === 'duplicates');
+    if (found) note = t('dupes_found', { n: num(found.items.length), size: fmt(found.size) });
+    else { title = t('dupes_none_t'); note = t('dupes_none'); }
+    btn = t('dupes_again');
+  } else if (d.cancelled) {
+    note = t('dupes_stopped');
+  }
+  row.innerHTML = `
+    <div class="dupes-main"><div class="rec-title">${esc(title)}</div><div class="dupes-note">${esc(note)}</div>${bar}</div>
+    <button class="btn btn-sm">${esc(btn)}</button>`;
+  $('button', row).onclick = d.running ? stopDupes : startDupes;
+  return row;
+}
+
+async function startDupes() {
+  try {
+    await api('dupes_start');
+    S.dupes = await api('dupes_status');
+    renderRecs();
+    watchDupes();
+  } catch (e) {
+    toast(e.message === 'busy' ? t('dupes_busy') : t('err_generic', { msg: e.message }));
+  }
+}
+
+async function stopDupes() {
+  try { await api('dupes_stop'); } catch (_) { /* the next status says what happened */ }
+}
+
+function watchDupes() {
+  if (S.dupesTimer) return;
+  S.dupesTimer = setInterval(async () => {
+    let d;
+    try { d = await api('dupes_status'); } catch (_) { return; }
+    S.dupes = d;
+    if (d.running) {
+      const row = $('#recsList .dupes');
+      if (row) row.replaceWith(dupesRow());
+      return;
+    }
+    clearInterval(S.dupesTimer);
+    S.dupesTimer = null;
+    if (d.ran) {
+      if (d.copies) toast(t('dupes_found', { n: num(d.copies), size: fmt(d.size) }));
+      try { await loadAll(S.node ? S.node.id : 0); } catch (_) { renderRecs(); }
+    } else {
+      renderRecs();
+    }
+  }, 600);
 }
 
 function spotlight(recId) {
@@ -2011,6 +2107,7 @@ function renderDrawer(r) {
         <div class="item-label">${esc(title)}</div>
         <div class="item-path" title="${esc(it.path)}">‎${esc(it.path)}‎</div>
         <div class="item-meta">${esc(meta.join(' · '))}</div>
+        ${it.keep ? `<div class="item-keep" title="${esc(it.keep)}"><b>${esc(t('dupes_keep'))}</b><span>‎${esc(it.keep)}‎</span></div>` : ''}
       </div>
       <div class="item-side">
         <span class="item-size">${fmt(it.size)}</span>

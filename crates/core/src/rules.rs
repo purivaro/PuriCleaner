@@ -46,6 +46,8 @@ enum Find {
     UnusedApps,
     /// Old files in the per-user temp folder and app caches in /var/folders.
     UserTemp,
+    /// The user's own big files that have not been modified for a long time.
+    BigOld,
     /// The Windows Recycle Bin (measured and emptied through the shell).
     RecycleBin,
     /// C:\hiberfil.sys, removed by turning hibernation off.
@@ -71,6 +73,25 @@ const MIN_RULE_SIZE: u64 = 1000 * 1000;
 
 use Find::*;
 use Level::*;
+
+/// (Tests use files of a few megabytes.)
+const BIG_OLD_MIN: u64 = if cfg!(test) { 4 * 1024 * 1024 } else { 500 * 1000 * 1000 };
+const BIG_OLD_DAYS: i64 = 180;
+const BIG_OLD_MAX: usize = 200;
+
+/// Last in both tables, so a file another rule already covers stays there.
+const BIG_OLD_RULE: RuleDef = RuleDef {
+    id: "big-old",
+    level: Review,
+    title: ["ไฟล์ใหญ่ที่ไม่ได้แก้ไขนาน", "Large files not modified for a long time"],
+    desc: [
+        "ไฟล์เกิน 500 MB ที่ไม่ได้แก้ไขเกิน 6 เดือน เป็นไฟล์ของคุณเอง แอปไม่รู้ว่าเปิดดูล่าสุดเมื่อไร ตรวจทีละไฟล์ก่อนลบ",
+        "Files over 500 MB not modified for 6+ months. These are your own files, and the app cannot tell when one was last opened: check each before removing.",
+    ],
+    hint: "> 500 MB",
+    command: None,
+    find: BigOld,
+};
 
 #[cfg(not(windows))]
 const RULES: &[RuleDef] = &[
@@ -606,6 +627,7 @@ const RULES: &[RuleDef] = &[
         command: None,
         find: ChildrenOf(".Trash", &[".DS_Store"]),
     },
+    BIG_OLD_RULE,
 ];
 
 /// Windows: same ideas, Windows locations. Paths with a leading `/` are
@@ -1026,6 +1048,7 @@ const RULES: &[RuleDef] = &[
         command: None,
         find: ChildrenOf(".cache", &[]),
     },
+    BIG_OLD_RULE,
 ];
 
 const JS_BUILD: &[&str] = &[".next", ".turbo", ".nuxt", ".svelte-kit", ".parcel-cache", ".angular"];
@@ -1050,6 +1073,8 @@ pub struct Item {
     pub last_used: Option<i64>,
     /// Simulators that depend on a runtime.
     pub sims: Option<u32>,
+    /// For a duplicate: the identical file that stays.
+    pub keep: Option<String>,
     pub action: Action,
 }
 
@@ -1207,6 +1232,65 @@ fn downloads(tree: &Tree, installers: bool) -> Vec<u32> {
         }
     }
     out
+}
+
+/// Folders that are one thing to the user (a photo library, an app, a virtual
+/// machine): a file inside is never offered on its own.
+const PACKAGE_EXT: &[&str] = &[
+    "app", "photoslibrary", "fcpbundle", "imovielibrary", "tvlibrary", "musiclibrary", "aplibrary", "logicx", "band",
+    "sparsebundle", "vmwarevm", "pvm", "utm", "parallels", "bundle", "framework", "xcarchive", "lrdata", "lrlibrary",
+    "dvdmedia", "theater", "backupbundle", "rtfd", "key", "pages", "numbers",
+];
+
+/// The user's own files that the tree keeps as nodes (4 MiB and up): below
+/// home (or the scanned folder / other disk), outside Library, hidden folders,
+/// trash, package folders and code projects.
+pub(crate) fn user_files(tree: &Tree) -> Vec<u32> {
+    let at_home = tree.root == tree.home || tree.home_id != 0;
+    let start = tree.home_id;
+    let mut out = Vec::new();
+    let mut stack = vec![start];
+    while let Some(id) = stack.pop() {
+        for &c in &tree.node(id).children {
+            let n = tree.node(c);
+            if n.is_removed() {
+                continue;
+            }
+            if n.is_file() {
+                if !n.name.starts_with('.') {
+                    out.push(c);
+                }
+                continue;
+            }
+            let name = &*n.name;
+            let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+            let skip = name.starts_with('.')
+                || name.starts_with('$')
+                || PACKAGE_EXT.contains(&ext.as_str())
+                || n.flags & (crate::tree::flag::PROJECT | crate::tree::flag::PYVENV) != 0
+                || matches!(name, "node_modules" | "System Volume Information")
+                || (at_home && id == start && matches!(name, "Library" | "AppData" | "Applications"));
+            if !skip {
+                stack.push(c);
+            }
+        }
+    }
+    out
+}
+
+/// The biggest of the user's files that are at least `min` bytes and were
+/// last modified before `before`.
+fn big_old(tree: &Tree, min: u64, before: i64, cap: usize) -> Vec<u32> {
+    let mut v: Vec<u32> = user_files(tree)
+        .into_iter()
+        .filter(|&c| {
+            let n = tree.node(c);
+            n.size >= min && n.newest > 0 && n.newest < before
+        })
+        .collect();
+    v.sort_by_key(|&c| std::cmp::Reverse(tree.node(c).size));
+    v.truncate(cap);
+    v
 }
 
 /// Expand a home-relative path whose segments may be `*`.
@@ -1417,6 +1501,7 @@ pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
             BrewOld => brew_old(tree),
             UnusedApps => unused_apps(tree, sys, &mut last_used),
             UserTemp => user_temp(tree),
+            BigOld => big_old(tree, BIG_OLD_MIN, now() - BIG_OLD_DAYS * 86400, BIG_OLD_MAX),
             Runtimes | RecycleBin | Hibernation | ComponentStore => vec![],
         };
 
@@ -1432,6 +1517,7 @@ pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
                     newest: 0,
                     last_used: None,
                     sims: None,
+                    keep: None,
                     action: Action::EmptyRecycleBin,
                 });
             }
@@ -1447,6 +1533,7 @@ pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
                     newest: 0,
                     last_used: None,
                     sims: None,
+                    keep: None,
                     action: Action::AdminCommand {
                         argv: ["Dism.exe", "/Online", "/Cleanup-Image", "/StartComponentCleanup", "/Quiet"].map(String::from).to_vec(),
                     },
@@ -1464,6 +1551,7 @@ pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
                     newest: 0,
                     last_used: None,
                     sims: None,
+                    keep: None,
                     action: Action::AdminCommand { argv: ["powercfg", "/hibernate", "off"].map(String::from).to_vec() },
                 });
             }
@@ -1479,6 +1567,7 @@ pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
                     newest: r.last_used,
                     last_used: Some(r.last_used),
                     sims: Some(r.sims),
+                    keep: None,
                     action: Action::Command {
                         argv: ["/usr/bin/xcrun", "simctl", "runtime", "delete", &r.id].map(String::from).to_vec(),
                     },
@@ -1527,6 +1616,7 @@ pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
                 newest: n.newest,
                 last_used: last_used.get(&c).copied(),
                 sims: None,
+                keep: None,
                 action,
             });
         }
@@ -1555,6 +1645,75 @@ pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
     out
 }
 
+pub const DUPLICATES: &str = "duplicates";
+
+/// Add the result of a duplicate search to the recommendations. A copy that
+/// was also listed as a large old file moves here: there is a better reason
+/// to remove it, and an item belongs to one recommendation only.
+pub fn add_duplicates(tree: &Tree, recs: &mut Vec<Recommendation>, groups: &[crate::dupes::Group]) {
+    let mut items = Vec::new();
+    for g in groups {
+        if tree.node(g.keep.id).is_removed() {
+            continue;
+        }
+        for m in &g.copies {
+            let n = tree.node(m.id);
+            if n.is_removed() {
+                continue;
+            }
+            items.push(Item {
+                id: m.id,
+                path: tree.display(m.id),
+                label: None,
+                size: n.size,
+                files: 1,
+                newest: n.newest,
+                last_used: None,
+                sims: None,
+                keep: Some(tree.display(g.keep.id)),
+                action: Action::Remove,
+            });
+        }
+    }
+    if items.is_empty() {
+        return;
+    }
+    let ids: HashSet<u32> = items.iter().map(|it| it.id).collect();
+    for r in recs.iter_mut().filter(|r| r.id == BIG_OLD_RULE.id) {
+        r.items.retain(|it| !ids.contains(&it.id));
+        r.size = r.items.iter().map(|it| it.size).sum();
+    }
+    recs.retain(|r| !r.items.is_empty());
+    recs.push(Recommendation {
+        id: DUPLICATES,
+        level: Review,
+        title_th: "ไฟล์ซ้ำ",
+        title_en: "Duplicate files",
+        desc_th: "ไฟล์ที่เนื้อหาเหมือนกันทุกไบต์กับอีกไฟล์หนึ่ง ใต้แต่ละรายการบอกไฟล์ที่เก็บไว้ ซึ่งไม่อยู่ในรายการนี้ บางไฟล์อาจตั้งใจมีไว้สองที่ เช่นไฟล์ประกอบของงานคนละชุด ตรวจก่อนลบ",
+        desc_en: "Files whose content is byte-for-byte the same as another file. Each item names the file that stays, which is not in this list. Some copies are there on purpose, such as assets of two separate projects: check before removing.",
+        hint: "",
+        command: None,
+        size: items.iter().map(|it| it.size).sum(),
+        items,
+    });
+    recs.sort_by(|a, b| (a.level == Review).cmp(&(b.level == Review)).then(b.size.cmp(&a.size)));
+}
+
+/// Files a duplicate search may read: the user's own files that no other
+/// recommendation already covers (alone or inside a folder it lists).
+pub fn duplicate_candidates(tree: &Tree, recs: &[Recommendation]) -> Vec<u32> {
+    let taken: HashSet<u32> = recs
+        .iter()
+        .filter(|r| r.id != BIG_OLD_RULE.id && r.id != DUPLICATES)
+        .flat_map(|r| &r.items)
+        .map(|it| it.id)
+        .collect();
+    user_files(tree)
+        .into_iter()
+        .filter(|&c| !taken.contains(&c) && !tree.ancestors(c).any(|a| taken.contains(&a)) && (cfg!(windows) || owned_by_me(tree, &tree.path(c))))
+        .collect()
+}
+
 /// node id -> (recommendation index, level) for every item.
 pub fn item_index(recs: &[Recommendation]) -> HashMap<u32, (usize, Level)> {
     let mut m = HashMap::new();
@@ -1579,4 +1738,80 @@ pub fn containers(tree: &Tree, recs: &[Recommendation]) -> HashMap<u32, [u64; 2]
         }
     }
     m
+}
+
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use std::path::{Path, PathBuf};
+
+    /// A fresh folder under the system temp folder.
+    pub fn temp(tag: &str) -> PathBuf {
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("puri-{tag}-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // (On Windows that would be a \\?\ path, which nothing else here uses.)
+        if cfg!(windows) { dir } else { std::fs::canonicalize(&dir).unwrap() }
+    }
+
+    /// A file big enough to be a node of its own (over `BIG_FILE`), filled
+    /// with `fill`, last modified `days` ago.
+    pub fn big(path: &Path, fill: u8, days: u64) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, vec![fill; 5 * 1024 * 1024]).unwrap();
+        age(path, days);
+    }
+
+    pub fn age(path: &Path, days: u64) {
+        let t = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86400);
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(t).unwrap();
+    }
+
+    pub fn scan(root: &Path) -> crate::tree::Tree {
+        crate::scan::scan(Some(root), false, root, &crate::scan::Progress::default()).unwrap()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixtures::*;
+    use super::*;
+
+    #[test]
+    fn big_old_offers_only_the_users_own_old_files() {
+        let root = temp("bigold");
+        big(&root.join("Movies/old.mov"), 1, 400);
+        big(&root.join("Movies/new.mov"), 2, 3);
+        big(&root.join("Library/Caches/old.bin"), 3, 400);
+        big(&root.join(".hidden/old.bin"), 4, 400);
+        big(&root.join(".Trash/old.mov"), 5, 400);
+        big(&root.join("Pictures/Photos Library.photoslibrary/originals/old.heic"), 6, 400);
+        big(&root.join("Dev/app/assets/old.bin"), 7, 400);
+        std::fs::write(root.join("Dev/app/package.json"), "{}").unwrap();
+        big(&root.join("Documents/sub/deep/old.zip"), 8, 400);
+        let tree = scan(&root);
+        let before = now() - 180 * 86400;
+        let mut names: Vec<String> = big_old(&tree, 4 * 1024 * 1024, before, 50).iter().map(|&c| tree.rel(c)).collect();
+        names.sort();
+        assert_eq!(names, ["Documents/sub/deep/old.zip", "Movies/old.mov"]);
+        // The threshold and the cap both apply.
+        assert!(big_old(&tree, 50 * 1024 * 1024, before, 50).is_empty());
+        assert_eq!(big_old(&tree, 4 * 1024 * 1024, before, 1).len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_file_another_rule_covers_is_not_offered_twice() {
+        let root = temp("bigold2");
+        big(&root.join("Downloads/setup.dmg"), 1, 400);
+        big(&root.join("Movies/old.mov"), 2, 400);
+        let tree = scan(&root);
+        let recs = recommend(&tree, &SysInfo::default());
+        let of = |rule: &str| -> Vec<String> {
+            recs.iter().filter(|r| r.id == rule).flat_map(|r| &r.items).map(|it| tree.rel(it.id)).collect()
+        };
+        assert_eq!(of("installers"), ["Downloads/setup.dmg"]);
+        assert_eq!(of("big-old"), ["Movies/old.mov"]);
+        assert!(recs.iter().find(|r| r.id == "big-old").is_some_and(|r| r.level == Review));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
