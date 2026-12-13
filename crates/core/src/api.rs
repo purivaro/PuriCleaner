@@ -46,6 +46,8 @@ pub(crate) struct State {
     /// Result of the last duplicate search on this tree.
     dupes: Vec<crate::dupes::Group>,
     dupes_ran: bool,
+    /// Smallest "large old file" in bytes, as the user chose; 0 = the default.
+    big_min: u64,
 }
 
 /// What must still be true when a duplicate is removed.
@@ -57,9 +59,18 @@ struct DupeGuard {
 }
 
 impl State {
+    fn big_min(&self) -> u64 {
+        if self.big_min == 0 { rules::BIG_OLD_MIN } else { self.big_min }
+    }
+
+    /// A fresh state for a new scan. What the user chose stays.
+    fn reset(&mut self) {
+        *self = State { big_min: self.big_min, ..State::default() };
+    }
+
     fn refresh(&mut self) {
         if let Some(tree) = &self.tree {
-            self.recs = rules::recommend(tree, &self.sys);
+            self.recs = rules::recommend(tree, &self.sys, self.big_min());
             rules::add_duplicates(tree, &mut self.recs, &self.dupes);
             self.items = rules::item_index(&self.recs);
             self.contains = rules::containers(tree, &self.recs);
@@ -356,6 +367,7 @@ impl App {
             "overview" => self.overview(),
             "node" => self.node(arg_u32(args, "id").unwrap_or(0)),
             "recommendations" => Ok(json!(lock(&self.state).recs)),
+            "big_min" => self.big_min(args.get("mb").and_then(Value::as_u64)),
             "dupes_start" => self.start_dupes(),
             "dupes_status" => Ok(self.dupes_status()),
             "dupes_stop" => {
@@ -459,7 +471,7 @@ impl App {
             return Err("busy".into());
         }
         *lock(&self.target) = next;
-        *st = State::default();
+        st.reset();
         self.new_generation();
         Ok(())
     }
@@ -471,6 +483,23 @@ impl App {
         let mut job = lock(&self.dupe);
         job.prog.cancel.store(true, Relaxed);
         job.cancelled = false;
+    }
+
+    /// The size from which an old file counts as large; `mb` changes it.
+    fn big_min(&self, mb: Option<u64>) -> Result<Value, String> {
+        let mut st = lock(&self.state);
+        if let Some(mb) = mb {
+            if !rules::BIG_OLD_LEVELS.contains(&mb) {
+                return Err("unknown size".into());
+            }
+            // While cleaning, the list being worked through must not change.
+            if matches!(st.phase, Phase::Scanning | Phase::Cleaning) || lock(&self.dupe).running {
+                return Err("busy".into());
+            }
+            st.big_min = mb * 1_000_000;
+            st.refresh();
+        }
+        Ok(json!({ "mb": st.big_min() / 1_000_000, "levels": rules::BIG_OLD_LEVELS }))
     }
 
     /// Look for identical files among the user's own files of the last scan.
@@ -543,7 +572,7 @@ impl App {
             if target.gone() {
                 // Ejected since the last scan: what is on screen describes
                 // a disk that is not there any more.
-                *st = State::default();
+                st.reset();
                 return Err("volume_gone".into());
             }
             st.phase = Phase::Scanning;
@@ -1084,6 +1113,25 @@ mod dupe_tests {
     fn items(app: &App, rule: &str) -> Vec<Value> {
         let recs = app.call("recommendations", &json!({})).unwrap();
         recs.as_array().unwrap().iter().filter(|r| r["id"] == rule).flat_map(|r| r["items"].as_array().unwrap().clone()).collect()
+    }
+
+    #[test]
+    fn the_size_of_a_large_file_can_be_chosen() {
+        let (root, app) = searched("bigmin");
+        assert_eq!(items(&app, "big-old").len(), 2, "at the size the tests start with");
+        assert!(app.call("big_min", &json!({ "mb": 7 })).is_err(), "only the sizes on offer");
+
+        // The test files are a few megabytes: none is over 50 MB.
+        assert_eq!(app.call("big_min", &json!({ "mb": 50 })).unwrap()["mb"], 50);
+        assert!(items(&app, "big-old").is_empty());
+        assert_eq!(items(&app, "duplicates").len(), 2, "the duplicates found stay");
+
+        // The choice outlives a new scan.
+        app.call("scan", &json!({})).unwrap();
+        wait(&app, "scan");
+        assert_eq!(app.call("big_min", &json!({})).unwrap()["mb"], 50);
+        assert!(items(&app, "big-old").is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// With `/` on every system.

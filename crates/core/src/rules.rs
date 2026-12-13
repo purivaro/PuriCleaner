@@ -75,7 +75,22 @@ use Find::*;
 use Level::*;
 
 /// (Tests use files of a few megabytes.)
-const BIG_OLD_MIN: u64 = if cfg!(test) { 4 * 1024 * 1024 } else { 500 * 1000 * 1000 };
+pub const BIG_OLD_MIN: u64 = if cfg!(test) { 4 * 1024 * 1024 } else { 500 * 1000 * 1000 };
+/// The sizes the user can choose from, in megabytes. Nothing lower: the tree
+/// only holds files of a few megabytes and more.
+pub const BIG_OLD_LEVELS: [u64; 6] = [50, 100, 250, 500, 1000, 2000];
+
+fn big_old_hint(min: u64) -> &'static str {
+    match min / 1_000_000 {
+        50 => "> 50 MB",
+        100 => "> 100 MB",
+        250 => "> 250 MB",
+        500 => "> 500 MB",
+        1000 => "> 1 GB",
+        2000 => "> 2 GB",
+        _ => "",
+    }
+}
 const BIG_OLD_DAYS: i64 = 180;
 const BIG_OLD_MAX: usize = 200;
 
@@ -85,10 +100,10 @@ const BIG_OLD_RULE: RuleDef = RuleDef {
     level: Review,
     title: ["ไฟล์ใหญ่ที่ไม่ได้แก้ไขนาน", "Large files not modified for a long time"],
     desc: [
-        "ไฟล์เกิน 500 MB ที่ไม่ได้แก้ไขเกิน 6 เดือน เป็นไฟล์ของคุณเอง แอปไม่รู้ว่าเปิดดูล่าสุดเมื่อไร ตรวจทีละไฟล์ก่อนลบ",
-        "Files over 500 MB not modified for 6+ months. These are your own files, and the app cannot tell when one was last opened: check each before removing.",
+        "ไฟล์ที่ใหญ่กว่าขนาดที่เลือกไว้และไม่ได้แก้ไขเกิน 6 เดือน เป็นไฟล์ของคุณเอง แอปไม่รู้ว่าเปิดดูล่าสุดเมื่อไร ตรวจทีละไฟล์ก่อนลบ",
+        "Files over the size you chose that have not been modified for 6+ months. These are your own files, and the app cannot tell when one was last opened: check each before removing.",
     ],
-    hint: "> 500 MB",
+    hint: "",
     command: None,
     find: BigOld,
 };
@@ -1463,7 +1478,8 @@ fn owned_by_me(_tree: &Tree, path: &std::path::Path) -> bool {
     std::fs::symlink_metadata(path).map(|m| m.uid() == uid).unwrap_or(true)
 }
 
-pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
+/// `big_min`: the smallest file, in bytes, that counts as a large old file.
+pub fn recommend(tree: &Tree, sys: &SysInfo, big_min: u64) -> Vec<Recommendation> {
     let hits = pattern_scan(tree);
     let mut claimed: HashSet<u32> = HashSet::new();
     let mut claimed_below: HashSet<u32> = HashSet::new();
@@ -1501,7 +1517,7 @@ pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
             BrewOld => brew_old(tree),
             UnusedApps => unused_apps(tree, sys, &mut last_used),
             UserTemp => user_temp(tree),
-            BigOld => big_old(tree, BIG_OLD_MIN, now() - BIG_OLD_DAYS * 86400, BIG_OLD_MAX),
+            BigOld => big_old(tree, big_min, now() - BIG_OLD_DAYS * 86400, BIG_OLD_MAX),
             Runtimes | RecycleBin | Hibernation | ComponentStore => vec![],
         };
 
@@ -1632,7 +1648,7 @@ pub fn recommend(tree: &Tree, sys: &SysInfo) -> Vec<Recommendation> {
             title_en: def.title[1],
             desc_th: def.desc[0],
             desc_en: def.desc[1],
-            hint: def.hint,
+            hint: if matches!(def.find, BigOld) { big_old_hint(big_min) } else { def.hint },
             command: def.command,
             size,
             items,
@@ -1805,7 +1821,7 @@ mod tests {
         big(&root.join("Downloads/setup.dmg"), 1, 400);
         big(&root.join("Movies/old.mov"), 2, 400);
         let tree = scan(&root);
-        let recs = recommend(&tree, &SysInfo::default());
+        let recs = recommend(&tree, &SysInfo::default(), BIG_OLD_MIN);
         let of = |rule: &str| -> Vec<String> {
             recs.iter().filter(|r| r.id == rule).flat_map(|r| &r.items).map(|it| tree.rel(it.id)).collect()
         };

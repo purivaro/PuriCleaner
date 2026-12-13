@@ -324,6 +324,12 @@ const I18N = {
     fda_button: 'เปิดการตั้งค่า',
     recs_empty_t: 'สะอาดแล้ว',
     recs_empty: 'ไม่พบสิ่งที่ควรล้าง',
+    big_title: 'ไฟล์ใหญ่ที่ไม่ได้แก้ไขนาน',
+    big_label: 'ขนาดตั้งแต่',
+    big_found: 'ขนาดขั้นต่ำของ “ไฟล์ใหญ่ที่ไม่ได้แก้ไขนาน”',
+    big_none: 'ไม่มีไฟล์ของคุณที่ใหญ่กว่า {min} และไม่ได้แก้ไขเกิน 6 เดือน ลองเลือกขนาดที่เล็กลง',
+    big_none_min: 'ไม่มีไฟล์ของคุณที่ใหญ่กว่า {min} และไม่ได้แก้ไขเกิน 6 เดือน',
+    big_busy: 'รอให้งานที่ทำอยู่เสร็จก่อน แล้วเลือกขนาดอีกครั้ง',
     dupes_title: 'ค้นหาไฟล์ซ้ำ',
     dupes_note: 'เทียบเนื้อหาไฟล์ของคุณที่ใหญ่กว่า 4 MB ว่ามีไฟล์ไหนเหมือนกันทุกไบต์ ไม่ลบอะไรจนกว่าคุณจะเลือกเอง',
     dupes_start: 'ค้นหา',
@@ -642,6 +648,12 @@ const I18N = {
     fda_button: 'Open Settings',
     recs_empty_t: 'All clean',
     recs_empty: 'Nothing worth cleaning was found.',
+    big_title: 'Large files not modified for a long time',
+    big_label: 'Size from',
+    big_found: 'Smallest size counted as a large old file',
+    big_none: 'None of your files is over {min} and unmodified for 6+ months. Try a smaller size.',
+    big_none_min: 'None of your files is over {min} and unmodified for 6+ months.',
+    big_busy: 'Wait for the current job to finish, then choose the size again.',
     dupes_title: 'Find duplicate files',
     dupes_note: 'Compares the content of your files over 4 MB to find ones that are byte-for-byte the same. Nothing is removed until you choose.',
     dupes_start: 'Search',
@@ -1417,9 +1429,19 @@ async function pollScan() {
 /* ─── Loading ─────────────────────────────────────────────────── */
 
 async function loadAll(nodeId) {
-  const [overview, recs, dupes] = await Promise.all([api('overview'), api('recommendations'), api('dupes_status').catch(() => null)]);
+  let [overview, recs, dupes, big] = await Promise.all([
+    api('overview'), api('recommendations'), api('dupes_status').catch(() => null), api('big_min').catch(() => null)]);
+  // The size chosen earlier is remembered here; the program starts at its default.
+  const wanted = Number(keep('bigMin'));
+  if (big && wanted && wanted !== big.mb && big.levels.includes(wanted)) {
+    try {
+      big = await api('big_min', { mb: wanted });
+      recs = await api('recommendations');
+    } catch (_) { /* busy: the next load tries again */ }
+  }
   S.overview = overview;
   S.recs = recs;
+  S.big = big;
   S.dupes = dupes;
   if (dupes && dupes.running) watchDupes();
   const valid = new Set(itemsOf().map(i => i.id));
@@ -1938,8 +1960,41 @@ function renderRecs() {
       list.append(row);
     }
   }
+  if (S.big && S.overview && S.overview.target !== 'volume') list.append(bigRow());
   if (S.dupes) list.append(dupesRow());
   renderFoot();
+}
+
+/* Large old files: the size they start at is the user's choice. The row is
+   always there, so the size can be lowered when nothing was found. */
+
+function mbLabel(mb) { return mb >= 1000 ? `${mb / 1000} GB` : `${mb} MB`; }
+
+function bigRow() {
+  const b = S.big;
+  const row = el('div', 'dupes');
+  const found = S.recs.find(r => r.id === 'big-old');
+  const min = mbLabel(b.mb);
+  // With files found, their own row above carries the title and the total.
+  const note = found ? t('big_found') : t(b.mb > b.levels[0] ? 'big_none' : 'big_none_min', { min });
+  row.innerHTML = `
+    <div class="dupes-main">${found ? '' : `<div class="rec-title">${esc(t('big_title'))}</div>`}<div class="dupes-note">${esc(note)}</div></div>
+    <label class="pick">${found ? '' : `<span>${esc(t('big_label'))}</span>`}<select aria-label="${esc(t('big_label'))}">${
+      b.levels.map(mb => `<option value="${mb}"${mb === b.mb ? ' selected' : ''}>${esc(mbLabel(mb))}</option>`).join('')
+    }</select></label>`;
+  $('select', row).onchange = ev => setBigMin(Number(ev.target.value));
+  return row;
+}
+
+async function setBigMin(mb) {
+  try {
+    await api('big_min', { mb });
+    keep('bigMin', String(mb));
+    await loadAll(S.node ? S.node.id : 0);
+  } catch (e) {
+    toast(e.message === 'busy' ? t('big_busy') : t('err_generic', { msg: e.message }));
+    renderRecs();
+  }
 }
 
 /* Duplicate search: started by hand, because it reads file contents. */
