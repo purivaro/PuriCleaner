@@ -46,6 +46,10 @@ pub(crate) struct State {
     /// Result of the last duplicate search on this tree.
     dupes: Vec<crate::dupes::Group>,
     dupes_ran: bool,
+    /// Result of the last search against another disk, and that disk's name.
+    /// The kept file of every group is on that disk, not in the tree.
+    across: Vec<crate::dupes::Group>,
+    across_disk: Option<String>,
     /// Smallest "large old file" in bytes, as the user chose; 0 = the default.
     big_min: u64,
 }
@@ -72,6 +76,7 @@ impl State {
         if let Some(tree) = &self.tree {
             self.recs = rules::recommend(tree, &self.sys, self.big_min());
             rules::add_duplicates(tree, &mut self.recs, &self.dupes);
+            rules::add_across(tree, &mut self.recs, &self.across);
             self.items = rules::item_index(&self.recs);
             self.contains = rules::containers(tree, &self.recs);
         }
@@ -87,6 +92,11 @@ impl State {
     /// with `batch` could leave no copy at all.
     fn dupe_guard(&self, id: u32, batch: &[u32]) -> Option<Result<DupeGuard, ()>> {
         let &(r, _) = self.items.get(&id)?;
+        if self.recs[r].id == rules::ACROSS {
+            // The kept file is on another disk: nothing in `batch` can be it.
+            let found = self.across.iter().find_map(|g| g.copies.iter().find(|m| m.id == id).map(|m| (g, m)));
+            return Some(found.map(|(g, m)| DupeGuard { keep: g.keep.path.clone(), keep_stamp: g.keep.stamp, stamp: m.stamp }).ok_or(()));
+        }
         if self.recs[r].id != rules::DUPLICATES {
             return None;
         }
@@ -104,6 +114,8 @@ impl State {
 /// A duplicate search in the background.
 #[derive(Default)]
 struct DupeJob {
+    /// Comparing with another disk, rather than within the scanned one.
+    across: bool,
     running: bool,
     cancelled: bool,
     prog: Arc<crate::dupes::Progress>,
@@ -368,7 +380,7 @@ impl App {
             "node" => self.node(arg_u32(args, "id").unwrap_or(0)),
             "recommendations" => Ok(json!(lock(&self.state).recs)),
             "big_min" => self.big_min(args.get("mb").and_then(Value::as_u64)),
-            "dupes_start" => self.start_dupes(),
+            "dupes_start" => self.start_dupes(args.get("volume").and_then(Value::as_str)),
             "dupes_status" => Ok(self.dupes_status()),
             "dupes_stop" => {
                 lock(&self.dupe).prog.cancel.store(true, Relaxed);
@@ -503,7 +515,20 @@ impl App {
     }
 
     /// Look for identical files among the user's own files of the last scan.
-    fn start_dupes(&self) -> Result<Value, String> {
+    ///
+    /// With `volume`, the files are compared with that disk instead: it is
+    /// only read, and must be one this side lists itself.
+    fn start_dupes(&self, volume: Option<&str>) -> Result<Value, String> {
+        let other = match volume {
+            Some(v) => {
+                let v = crate::volumes::find(v).ok_or("volume_gone")?;
+                if lock(&self.target).path() == Some(&v.path) {
+                    return Err("same disk".into());
+                }
+                Some(v)
+            }
+            None => None,
+        };
         let st = lock(&self.state);
         if st.phase != Phase::Ready {
             return Err("busy".into());
@@ -516,11 +541,22 @@ impl App {
         let files: Vec<(u32, PathBuf)> =
             rules::duplicate_candidates(tree, &st.recs).into_iter().map(|id| (id, tree.path(id))).collect();
         let prog = Arc::new(crate::dupes::Progress::default());
-        *job = DupeJob { running: true, cancelled: false, prog: prog.clone() };
+        *job = DupeJob { across: other.is_some(), running: true, cancelled: false, prog: prog.clone() };
         let generation = self.generation.load(Relaxed);
         let (state, dupe, current) = (self.state.clone(), self.dupe.clone(), self.generation.clone());
         std::thread::spawn(move || {
-            let sets = crate::dupes::find(files, &prog);
+            let sets = match &other {
+                None => crate::dupes::find(files, &prog),
+                Some(v) => {
+                    let lens = files.iter().filter_map(|(_, p)| p.symlink_metadata().ok()).map(|m| m.len()).collect();
+                    crate::dupes::walk(&v.path, &lens, &prog).and_then(|there| {
+                        let mut all = files;
+                        all.extend(there.into_iter().map(|p| (crate::dupes::OUTSIDE, p)));
+                        prog.files.store(0, Relaxed);
+                        crate::dupes::find_across(all, &prog)
+                    })
+                }
+            };
             let mut st = lock(&state);
             let mut job = lock(&dupe);
             if !Arc::ptr_eq(&job.prog, &prog) {
@@ -531,8 +567,16 @@ impl App {
             let same_tree = current.load(Relaxed) == generation && st.phase != Phase::Scanning;
             match (sets, st.tree.as_ref()) {
                 (Some(sets), Some(tree)) if same_tree => {
-                    st.dupes = crate::dupes::choose(tree, sets);
-                    st.dupes_ran = true;
+                    match other {
+                        Some(v) => {
+                            st.across = crate::dupes::choose_across(tree, sets);
+                            st.across_disk = Some(v.name);
+                        }
+                        None => {
+                            st.dupes = crate::dupes::choose(tree, sets);
+                            st.dupes_ran = true;
+                        }
+                    }
                     st.refresh();
                 }
                 (None, _) if same_tree => job.cancelled = true,
@@ -543,14 +587,20 @@ impl App {
     }
 
     fn dupes_status(&self) -> Value {
-        let (ran, copies, size) = {
+        let (ran, copies, size, across) = {
             let st = lock(&self.state);
             let rec = st.recs.iter().find(|r| r.id == rules::DUPLICATES);
-            (st.dupes_ran, rec.map_or(0, |r| r.items.len()), rec.map_or(0, |r| r.size))
+            let there = st.recs.iter().find(|r| r.id == rules::ACROSS);
+            let across = st.across_disk.as_ref().map(|disk| {
+                json!({ "disk": disk, "copies": there.map_or(0, |r| r.items.len()), "size": there.map_or(0, |r| r.size) })
+            });
+            (st.dupes_ran, rec.map_or(0, |r| r.items.len()), rec.map_or(0, |r| r.size), across)
         };
         let job = lock(&self.dupe);
         json!({
             "running": job.running,
+            "mode": if job.across { "across" } else { "within" },
+            "across": across,
             "cancelled": job.cancelled,
             "ran": ran,
             "stage": job.prog.stage.load(Relaxed),
@@ -612,6 +662,8 @@ impl App {
                     st.sys = sys;
                     st.dupes.clear();
                     st.dupes_ran = false;
+                    st.across.clear();
+                    st.across_disk = None;
                     st.refresh();
                     st.scan_ms = ms;
                 }
@@ -958,6 +1010,11 @@ impl App {
                     } else {
                         "not removed: the identical file was selected too, and no copy would be left"
                     }),
+                    Some(Ok(g)) if Stamp::of(&g.keep).is_none() => Some(if thai {
+                        "ไม่ได้ลบ เพราะไม่พบไฟล์ที่เก็บไว้ ดิสก์ของไฟล์นั้นอาจถูกถอดออก"
+                    } else {
+                        "not removed: the kept file was not found. Its disk may have been disconnected"
+                    }),
                     Some(Ok(g)) if Stamp::of(&g.keep) != Some(g.keep_stamp) || Stamp::of(&j.path) != Some(g.stamp) => {
                         Some(if thai {
                             "ไม่ได้ลบ เพราะไฟล์นี้หรือไฟล์ที่เหมือนกันเปลี่ยนไปหลังการค้นหา ให้ค้นหาไฟล์ซ้ำใหม่"
@@ -1131,6 +1188,56 @@ mod dupe_tests {
         wait(&app, "scan");
         assert_eq!(app.call("big_min", &json!({})).unwrap()["mb"], 50);
         assert!(items(&app, "big-old").is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// As a search against another disk would leave it: `there` holds the
+    /// same content as the file in the tree that ends with `ends`.
+    fn found_across(app: &App, there: &Path, ends: &str) {
+        let mut st = lock(&app.state);
+        let tree = st.tree.as_ref().unwrap();
+        let id = rules::user_files(tree).into_iter().find(|&c| tree.path(c).ends_with(ends)).unwrap();
+        let here = tree.path(id);
+        let member = |id, path: &Path| crate::dupes::Member { id, path: path.to_path_buf(), stamp: Stamp::of(path).unwrap() };
+        st.across = vec![crate::dupes::Group { keep: member(crate::dupes::OUTSIDE, there), copies: vec![member(id, &here)] }];
+        st.across_disk = Some("Archive".into());
+        st.refresh();
+    }
+
+    #[test]
+    fn a_file_another_disk_holds_is_removed_only_while_that_file_is_there() {
+        let (root, app) = searched("across");
+        let disk = temp("across-disk");
+        let there = disk.join("Talks/talk.mov");
+        big(&there, 1, 400);
+        found_across(&app, &there, "Movies/talk.mov");
+        // Movies/talk.mov is the kept file of the copies in this tree, and
+        // is itself a copy of the file on the other disk.
+        let across = items(&app, "duplicates-across");
+        assert_eq!(across.len(), 1);
+        assert!(text(&across[0]["path"]).ends_with("Movies/talk.mov"));
+        assert!(text(&across[0]["keep"]).ends_with("Talks/talk.mov"));
+        assert_eq!(items(&app, "duplicates").len(), 2, "a copy is listed once");
+        assert_eq!(app.call("dupes_status", &json!({})).unwrap()["across"]["copies"], 1);
+
+        // Selected together with its own copies: those must stay, or the
+        // other disk would hold the only one left without the user knowing.
+        let kept = across[0]["id"].as_u64().unwrap();
+        let mut ids: Vec<u64> = items(&app, "duplicates").iter().map(|it| it["id"].as_u64().unwrap()).collect();
+        ids.push(kept);
+        let errors = clean(&app, &ids);
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(!root.join("Movies/talk.mov").exists(), "the other disk has it");
+        assert!(root.join("Desktop/talk copy.mov").exists() && root.join("Downloads/talk.mov").exists());
+        assert!(there.exists(), "the other disk is never written to");
+
+        // The disk is gone: nothing that relies on it is removed.
+        found_across(&app, &there, "Desktop/talk copy.mov");
+        std::fs::remove_dir_all(&disk).unwrap();
+        let id = items(&app, "duplicates-across")[0]["id"].as_u64().unwrap();
+        let errors = clean(&app, &[id]);
+        assert!(errors.len() == 1 && errors[0].contains("disconnected"), "{errors:?}");
+        assert!(root.join("Desktop/talk copy.mov").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

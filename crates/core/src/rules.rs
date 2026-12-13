@@ -1251,7 +1251,7 @@ fn downloads(tree: &Tree, installers: bool) -> Vec<u32> {
 
 /// Folders that are one thing to the user (a photo library, an app, a virtual
 /// machine): a file inside is never offered on its own.
-const PACKAGE_EXT: &[&str] = &[
+pub(crate) const PACKAGE_EXT: &[&str] = &[
     "app", "photoslibrary", "fcpbundle", "imovielibrary", "tvlibrary", "musiclibrary", "aplibrary", "logicx", "band",
     "sparsebundle", "vmwarevm", "pvm", "utm", "parallels", "bundle", "framework", "xcarchive", "lrdata", "lrlibrary",
     "dvdmedia", "theater", "backupbundle", "rtfd", "key", "pages", "numbers",
@@ -1717,10 +1717,62 @@ pub fn add_duplicates(tree: &Tree, recs: &mut Vec<Recommendation>, groups: &[cra
 
 /// Files a duplicate search may read: the user's own files that no other
 /// recommendation already covers (alone or inside a folder it lists).
+pub const ACROSS: &str = "duplicates-across";
+
+/// Files of this tree that another disk also holds, as found by a search
+/// across disks. The file on the other disk is never an item. A file that is
+/// already listed as a copy of a file in this tree stays there.
+pub fn add_across(tree: &Tree, recs: &mut Vec<Recommendation>, groups: &[crate::dupes::Group]) {
+    let listed: HashSet<u32> = recs.iter().filter(|r| r.id == DUPLICATES).flat_map(|r| &r.items).map(|it| it.id).collect();
+    let mut items = Vec::new();
+    for g in groups {
+        for m in &g.copies {
+            let n = tree.node(m.id);
+            if n.is_removed() || listed.contains(&m.id) {
+                continue;
+            }
+            items.push(Item {
+                id: m.id,
+                path: tree.display(m.id),
+                label: None,
+                size: n.size,
+                files: 1,
+                newest: n.newest,
+                last_used: None,
+                sims: None,
+                keep: Some(g.keep.path.display().to_string()),
+                action: Action::Remove,
+            });
+        }
+    }
+    if items.is_empty() {
+        return;
+    }
+    let ids: HashSet<u32> = items.iter().map(|it| it.id).collect();
+    for r in recs.iter_mut().filter(|r| r.id == BIG_OLD_RULE.id) {
+        r.items.retain(|it| !ids.contains(&it.id));
+        r.size = r.items.iter().map(|it| it.size).sum();
+    }
+    recs.retain(|r| !r.items.is_empty());
+    recs.push(Recommendation {
+        id: ACROSS,
+        level: Review,
+        title_th: "ไฟล์ที่มีอยู่ในดิสก์อื่นแล้ว",
+        title_en: "Files another disk already holds",
+        desc_th: "ไฟล์ที่เนื้อหาเหมือนกันทุกไบต์กับไฟล์ในดิสก์ที่คุณเลือกเทียบ ใต้แต่ละรายการบอกไฟล์ในดิสก์นั้น ซึ่งแอปไม่แตะ ถ้าลบ จะเหลือไฟล์นี้ในดิสก์นั้นที่เดียว ควรแน่ใจว่าดิสก์นั้นยังดีและมีสำรอง แล้วตรวจก่อนลบ",
+        desc_en: "Files whose content is byte-for-byte the same as a file on the disk you compared with. Each item names the file on that disk, which this app leaves alone. Removing an item leaves that disk with the only copy: be sure the disk is sound and backed up, and check before removing.",
+        hint: "",
+        command: None,
+        size: items.iter().map(|it| it.size).sum(),
+        items,
+    });
+    recs.sort_by(|a, b| (a.level == Review).cmp(&(b.level == Review)).then(b.size.cmp(&a.size)));
+}
+
 pub fn duplicate_candidates(tree: &Tree, recs: &[Recommendation]) -> Vec<u32> {
     let taken: HashSet<u32> = recs
         .iter()
-        .filter(|r| r.id != BIG_OLD_RULE.id && r.id != DUPLICATES)
+        .filter(|r| r.id != BIG_OLD_RULE.id && r.id != DUPLICATES && r.id != ACROSS)
         .flat_map(|r| &r.items)
         .map(|it| it.id)
         .collect();
