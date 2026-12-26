@@ -63,6 +63,10 @@
 - **ลบแต่ละอย่างด้วยวิธีที่ถูกต้อง** — ย้ายไปถังขยะ (กู้คืนได้) หรือลบถาวร, ไฟล์ของระบบขอรหัสผ่าน /
   UAC ครั้งเดียว, แอปย้ายลงถังขยะเสมอ, Simulator runtime ลบผ่าน `xcrun simctl`
   หรือกด **สคริปต์** เพื่อคัดลอกคำสั่งไปอ่านและรันเองใน Terminal / PowerShell
+- **รายการยกเว้น** — เปิดดูข้างในคำแนะนำแล้วกดรูปโล่ท้ายไฟล์หรือโฟลเดอร์ หรือคลิกขวาที่กล่องในแผนที่ → *ยกเว้น ไม่ต้องแนะนำอีก*
+  รายการนั้นจะไม่ถูกแนะนำ ไม่นับในยอด และไม่ถูกล้างอีก แม้สแกนใหม่หรือเปิดแอปใหม่ · กด **จัดการ** ท้ายรายการคำแนะนำเพื่อดูและเลิกยกเว้น
+- **ประวัติการล้าง** — ปุ่มรูปนาฬิกาบนแถบบน ดูย้อนหลังได้ว่าเมื่อไร ล้างหรือถอนอะไร ขนาดเท่าไร ย้ายไปถังขยะหรือลบถาวร
+  และรายการไหนลบไม่ได้เพราะอะไร · เก็บในเครื่องนี้เท่านั้น 200 ครั้งล่าสุด ล้างประวัติได้ในหน้าเดียวกัน
 - **ถอนการติดตั้งแอปแบบหมดจด (แท็บแอป)** — ทุกแอปพร้อมขนาดตัวแอป ไฟล์ที่แอปเก็บไว้ และวันที่ใช้ล่าสุด
   กดแล้วเห็นทุกไฟล์ที่จะเอาออกก่อนยืนยัน · Mac: จับไฟล์ใน Library จากรหัสแอป (bundle id) ตรงตัว ไฟล์ที่แค่ชื่อเหมือนแอป
   ไม่ติ๊กไว้ให้ · ปิดแอปให้ก่อน (ถ้ามีงานค้างจะหยุด ไม่ลบอะไร) · ทุกอย่างย้ายลงถังขยะ · มีส่วน **ไฟล์ค้างของแอปที่ลบไปแล้ว**
@@ -106,6 +110,10 @@
   (บน Mac ตัวเลขตรงกับ `du` ทุกไบต์ บน Windows ไม่นับ WinSxS ซ้ำ)
 - **ลบได้เฉพาะสิ่งที่แอปแนะนำเอง** — ฝั่ง Rust ตรวจซ้ำว่าเป็นรายการในคำแนะนำปัจจุบัน
   และไม่ใช่โฟลเดอร์ต้นทาง (โฮม, /Library, Program Files ฯลฯ) ไม่รับพาธอิสระจากหน้าจอ
+- **สิ่งที่ยกเว้นไว้ไม่ถูกล้าง** — ครอบคลุมทุกอย่างข้างในและโฟลเดอร์ที่ครอบอยู่ ฝั่ง Rust ตรวจซ้ำก่อนลบแต่ละรายการ
+  ใช้กับสคริปต์ รายการที่ AI เสนอ และไฟล์ค้างของแอปที่ถอนด้วย · ถ้าอ่านไฟล์รายการยกเว้นไม่ได้ แอปจะไม่แนะนำและไม่ลบอะไรจนกว่าจะแก้
+  · แอปจำจากตำแหน่ง ย้ายหรือเปลี่ยนชื่อแล้วต้องยกเว้นใหม่ · การกด **ถอนการติดตั้ง** ที่แท็บแอปยังเอาตัวแอปออกตามที่สั่ง
+  และบน Windows ตัวถอนการติดตั้งของแอปนั้นเป็นผู้ลบไฟล์ของตัวเอง
 - **ไฟล์ซ้ำ: เหลืออย่างน้อยหนึ่งไฟล์เสมอ** — ไฟล์ที่เก็บไว้ไม่อยู่ในรายการให้ติ๊ก และก่อนลบสำเนาแต่ละไฟล์
   ฝั่ง Rust ตรวจอีกครั้งว่าไฟล์ที่เก็บไว้ยังอยู่ ทั้งสองไฟล์ไม่ถูกแก้หลังการค้นหา และไฟล์ที่เก็บไว้ไม่ได้ถูกเลือกให้ลบ
   ในรอบเดียวกัน · ไม่นับ hard link เป็นสำเนา · ไม่เสนอสำเนาแบบ APFS clone (เช่นที่ได้จาก Duplicate ใน Finder)
@@ -131,6 +139,8 @@ crates/core/      Rust: สแกน, จัดหมวด, กฎคำแน�
   src/listing.rs  อ่านทั้งโฟลเดอร์ทีละชุด (macOS: getattrlistbulk, Windows: FileIdBothDirectoryInfo)
   src/scan.rs     เดินโฟลเดอร์แบบขนาน (rayon) → tree.rs
   src/rules.rs    กฎ "ลบได้ปลอดภัย / ดูก่อนลบ" — ตาราง RULES แยก macOS / Windows
+  src/exclude.rs  รายการยกเว้นของผู้ใช้ (exclusions.json)
+  src/history.rs  ประวัติการล้าง (ไฟล์ .jsonl ครั้งละไฟล์)
   src/sysinfo.rs  ข้อมูลจาก xcrun simctl (runtime) และวันเปิดแอปล่าสุด (macOS)
   src/api.rs      App::call(cmd, args) ใช้ร่วมกันทั้งแอปและเว็บ
   src/ai.rs       ผู้ช่วย AI: หา/เรียก Claude Code (claude -p, stream-json) และเก็บแต่ละรอบการตอบ
@@ -201,6 +211,12 @@ by the user or the person installing or operating it.
 
 Puri Cleaner only reads your disk to measure it and deletes only what you select. The browser version
 listens on `127.0.0.1` only.
+
+Your exclusion list and the cleaning history (when, which paths, their sizes, whether they went to the Trash
+or were deleted, and why any could not be removed) are kept only on your computer, in `~/Library/Application Support/com.purivaro.puricleaner`
+on macOS and `%APPDATA%\com.purivaro.puricleaner` on Windows. The history holds the last 200 runs; **Clear history**
+in the history window deletes it. If you use the optional AI assistant described below, it can see that a file
+or folder it looks at is on your exclusion list; it cannot read the history.
 
 From version 0.7.0 the desktop app checks for a new version when it opens and every six hours while it stays
 open. The check downloads one small file (`latest.json`) from this repository's GitHub Releases, and the update

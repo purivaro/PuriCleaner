@@ -32,7 +32,8 @@ if (TOKEN) {
 }
 
 async function api(cmd, args = {}) {
-  if (TAURI) return TAURI.invoke('api', { cmd, args });
+  // The desktop app rejects with a plain string: make it an Error like the browser's.
+  if (TAURI) return TAURI.invoke('api', { cmd, args }).catch(e => { throw e instanceof Error ? e : new Error(String(e)); });
   const res = await fetch('/api/' + cmd, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Puri-Token': TOKEN || '' },
@@ -376,6 +377,41 @@ const I18N = {
     done_errors: 'ลบไม่ได้ {n} รายการ',
     err_token: 'ลิงก์หมดอายุ ให้เปิดจากหน้าต่าง Terminal ที่รัน Puri Cleaner อีกครั้ง',
     err_generic: 'มีข้อผิดพลาด: {msg}',
+    one_item: '1 รายการ',
+    excl_add: 'ยกเว้น ไม่ต้องแนะนำอีก',
+    excl_added: 'ยกเว้นแล้ว จะไม่แนะนำหรือล้างรายการนี้อีก',
+    excl_title: 'รายการยกเว้น',
+    excl_row: '{n}ที่ไม่แนะนำและไม่ล้าง',
+    excl_manage: 'จัดการ',
+    excl_show: 'ดูรายการยกเว้น',
+    excl_tag: 'ยกเว้นไว้',
+    excl_text: 'แอปจะไม่แนะนำและไม่ล้างสิ่งที่อยู่ในรายการนี้ ทุกอย่างข้างใน และโฟลเดอร์ที่ครอบอยู่ แม้สแกนใหม่หรือเปิดแอปใหม่ แอปจำจากตำแหน่งของไฟล์ ถ้าย้ายหรือเปลี่ยนชื่อต้องยกเว้นใหม่',
+    excl_remove: 'เลิกยกเว้น',
+    excl_none: 'ยังไม่มีรายการยกเว้น',
+    excl_since: 'ยกเว้นเมื่อ {t}',
+    excl_busy: 'รอให้งานที่ทำอยู่เสร็จก่อน แล้วลองอีกครั้ง',
+    excl_bad_t: 'อ่านรายการยกเว้นไม่ได้',
+    excl_bad: 'ไฟล์รายการยกเว้นเสียหายหรือเปิดไม่ได้ แอปจึงยังไม่แนะนำและไม่ลบอะไร เพื่อไม่ให้ลบสิ่งที่เคยยกเว้นไว้',
+    excl_new: 'เริ่มรายการใหม่',
+    excl_new_t: 'เริ่มรายการยกเว้นใหม่?',
+    excl_new_d: 'สิ่งที่เคยยกเว้นไว้จะกลับมาอยู่ในคำแนะนำได้อีก ไฟล์เดิมยังเก็บไว้ในชื่อ exclusions.json.bak',
+    hist_title: 'ประวัติการล้าง',
+    hist_clean: 'ล้างพื้นที่',
+    hist_clean_disk: 'ล้างพื้นที่ในดิสก์ {name}',
+    hist_uninstall: 'ถอนแอป {name}',
+    hist_leftovers: 'ล้างไฟล์ของแอปที่ถอนไปแล้ว',
+    hist_gone: 'ลบถาวร',
+    hist_trash: 'ย้ายไปถังขยะ',
+    hist_nothing: 'ไม่ได้ลบอะไร',
+    hist_cut: 'หยุดกลางคัน',
+    hist_more: 'และอีก {n} รายการ',
+    hist_empty_t: 'ยังไม่มีประวัติ',
+    hist_empty: 'เมื่อล้างพื้นที่หรือถอนแอปครั้งต่อไป จะบันทึกไว้ที่นี่',
+    hist_note: 'เก็บไว้ในเครื่องนี้เท่านั้น ไม่เกิน 200 ครั้งล่าสุด',
+    hist_clear: 'ล้างประวัติ',
+    hist_clear_t: 'ล้างประวัติทั้งหมด?',
+    hist_clear_d: 'ลบเฉพาะบันทึก ไม่มีผลกับไฟล์ในเครื่อง บันทึกที่ลบแล้วกู้คืนไม่ได้',
+    hist_unrecorded: 'บันทึกประวัติครั้งนี้ไม่สำเร็จหรือไม่ครบ',
     scan_failed: 'สแกนไม่สำเร็จ: {msg}',
     scan_cancelled: 'ยกเลิกการสแกนแล้ว',
     scan_stopped: 'การสแกนหยุดแล้ว',
@@ -713,6 +749,41 @@ const I18N = {
     done_errors: '{n} items could not be removed',
     err_token: 'This link has expired. Open it again from the Terminal running Puri Cleaner.',
     err_generic: 'Something went wrong: {msg}',
+    one_item: '1 item',
+    excl_add: 'Exclude, never suggest again',
+    excl_added: 'Excluded. It will not be suggested or cleaned again.',
+    excl_title: 'Exclusions',
+    excl_row: '{n} never suggested or cleaned',
+    excl_manage: 'Manage',
+    excl_show: 'Show exclusions',
+    excl_tag: 'excluded',
+    excl_text: 'Nothing on this list is suggested or cleaned, nor anything inside it or any folder that holds it, even after a new scan or when the app is reopened. The app goes by location: exclude an item again if you move or rename it.',
+    excl_remove: 'Stop excluding',
+    excl_none: 'Nothing is excluded',
+    excl_since: 'excluded {t}',
+    excl_busy: 'Wait for the current job to finish, then try again.',
+    excl_bad_t: 'The exclusion list cannot be read',
+    excl_bad: 'Its file is damaged or cannot be opened. Until that is solved the app suggests and removes nothing, so that nothing you excluded is lost.',
+    excl_new: 'Start a new list',
+    excl_new_t: 'Start a new exclusion list?',
+    excl_new_d: 'What you excluded before can be suggested again. The old file is kept as exclusions.json.bak.',
+    hist_title: 'Cleaning history',
+    hist_clean: 'Clean-up',
+    hist_clean_disk: 'Clean-up of {name}',
+    hist_uninstall: 'Uninstall of {name}',
+    hist_leftovers: 'Files of apps already removed',
+    hist_gone: 'Deleted',
+    hist_trash: 'Moved to the Trash',
+    hist_nothing: 'Nothing was removed',
+    hist_cut: 'cut short',
+    hist_more: 'and {n} more',
+    hist_empty_t: 'No history yet',
+    hist_empty: 'The next clean-up or uninstall will be recorded here.',
+    hist_note: 'Kept on this computer only, up to the last 200 runs.',
+    hist_clear: 'Clear history',
+    hist_clear_t: 'Clear the whole history?',
+    hist_clear_d: 'Only the records are deleted; your files are not affected. The records cannot be brought back.',
+    hist_unrecorded: 'This run could not be recorded in the history, or not all of it.',
     scan_failed: 'Scan failed: {msg}',
     scan_cancelled: 'Scan cancelled',
     scan_stopped: 'The scan has stopped',
@@ -779,6 +850,7 @@ const I18N_WIN = {
     scan_sysinfo: 'กำลังวิเคราะห์ WinSxS ด้วย DISM (อาจใช้ 1–2 นาที)…',
     script_text: 'คัดลอกไปวางใน PowerShell ได้ อ่านก่อนรันทุกครั้ง คำสั่งเหล่านี้ลบถาวร ไม่ผ่านถังรีไซเคิล',
     mode_trash: 'ย้ายไปถังรีไซเคิล',
+    hist_trash: 'ย้ายไปถังรีไซเคิล',
     mode_trash_d: 'กู้คืนได้ แต่พื้นที่จะคืนเมื่อล้างถังรีไซเคิล',
     confirm_trash: 'ย้ายไปถังรีไซเคิล',
     done_moved: 'ย้ายไปถังรีไซเคิลแล้ว',
@@ -825,6 +897,7 @@ const I18N_WIN = {
     scan_sysinfo: 'Analyzing WinSxS with DISM (may take 1–2 minutes)…',
     script_text: 'Paste into PowerShell. Always read it first: these commands delete permanently and skip the Recycle Bin.',
     mode_trash: 'Move to Recycle Bin',
+    hist_trash: 'Moved to the Recycle Bin',
     mode_trash_d: 'Recoverable. Space comes back when you empty the Recycle Bin.',
     confirm_trash: 'Move to Recycle Bin',
     done_moved: 'Moved to the Recycle Bin',
@@ -871,6 +944,13 @@ function num(n) {
   return Number(n).toLocaleString(lang === 'th' ? 'th-TH' : 'en-US');
 }
 
+function nItems(n) { return n === 1 ? t('one_item') : t('n_items', { n: num(n) }); }
+
+function errText(e) {
+  const known = { busy: 'excl_busy', exclusions_unreadable: 'excl_bad_t' }[e.message];
+  return known ? t(known) : t('err_generic', { msg: e.message });
+}
+
 function ago(sec) {
   if (!sec) return '';
   const diff = sec - Date.now() / 1000;
@@ -902,6 +982,7 @@ const ICON = {
   map: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3v14M10 9h7" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>',
   open: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11m-4-4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   tip: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 9v4.5M10 6.5v.01" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+  shield: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.8 4 5v4.6c0 3.6 2.5 6.3 6 7.6 3.5-1.3 6-4 6-7.6V5l-6-2.2Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="m7.4 10 1.9 1.9 3.4-3.7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 
@@ -931,6 +1012,7 @@ const S = {
   disk: { target: 'whole', id: null, name: '' },   // what the scan covers
   dupes: null,      // duplicate search: { running, ran, cancelled, stage, files, done, total }
   dupesTimer: null,
+  excl: null,       // exclusion list: { paths: [{ path, name, added, size }], unreadable }
 };
 
 function itemsOf(level) {
@@ -1206,16 +1288,16 @@ function appRow(a, max) {
 function askUninstall(a) {
   const win = OS === 'windows';
   const items = a.leftovers;
-  const sel = new Set(items.filter(l => l.sure).map(l => l.path));
+  const sel = new Set(items.filter(l => l.sure && !l.excluded).map(l => l.path));
   const notes = [];
   if (win) notes.push(['', t('un_win_flow')]);
   if (a.running) notes.push(['', t('un_running')]);
   if (a.extension) notes.push(['warn', t('un_extension')]);
   const rows = items.map((l, i) => `
     <label class="un-row">
-      <span class="check"><input type="checkbox" data-i="${i}" ${sel.has(l.path) ? 'checked' : ''}><span></span></span>
+      <span class="check"><input type="checkbox" data-i="${i}" ${sel.has(l.path) ? 'checked' : ''}${l.excluded ? ' disabled' : ''}><span></span></span>
       <div style="min-width:0">
-        <div class="un-kind">${esc(t('kind_' + l.kind))}${l.admin ? `<span class="mem-tag">${esc(t('un_admin_tag'))}</span>` : ''}${l.sure ? '' : `<span class="mem-tag idle">${esc(t('un_name_tag'))}</span>`}</div>
+        <div class="un-kind">${esc(t('kind_' + l.kind))}${l.admin ? `<span class="mem-tag">${esc(t('un_admin_tag'))}</span>` : ''}${l.excluded ? `<span class="mem-tag">${esc(t('excl_tag'))}</span>` : l.sure ? '' : `<span class="mem-tag idle">${esc(t('un_name_tag'))}</span>`}</div>
         <div class="un-path" title="${esc(l.path)}">&lrm;${esc(shortPath(l.path))}</div>
       </div>
       <span class="un-size">${fmt(l.size)}</span>
@@ -1274,7 +1356,7 @@ async function runUninstall(a, paths) {
   try {
     await api('uninstall', { key: a ? a.key : null, paths, lang });
   } catch (e) {
-    toast(t('err_generic', { msg: e.message }));
+    toast(errText(e));
     return;
   }
   const win = OS === 'windows';
@@ -1322,6 +1404,7 @@ function finishUninstall(a, j) {
       ${j.moved + j.freed ? `<div class="modal-figure">${fmt(j.moved + j.freed)}<small>${esc(t('un_figure'))}</small></div>` : ''}
       ${j.moved ? `<p class="modal-text">${esc(t('done_trash_note'))}</p>` : ''}
       ${errs.length ? `<p class="modal-text">${esc(t('done_errors', { n: errs.length }))}</p><div class="err-list">${errs.map(esc).join('<br>')}</div>` : ''}
+      ${j.unrecorded ? `<p class="modal-text">${esc(t('hist_unrecorded'))}</p>` : ''}
       ${close}`);
   }
   S.orphanSel.clear();
@@ -1465,9 +1548,9 @@ async function pollScan() {
 /* ─── Loading ─────────────────────────────────────────────────── */
 
 async function loadAll(nodeId) {
-  let [overview, recs, dupes, big, vols] = await Promise.all([
+  let [overview, recs, dupes, big, vols, excl] = await Promise.all([
     api('overview'), api('recommendations'), api('dupes_status').catch(() => null), api('big_min').catch(() => null),
-    api('volumes').catch(() => null)]);
+    api('volumes').catch(() => null), api('exclusions').catch(() => null)]);
   // Disks to compare with: every other one that is connected now.
   S.others = vols ? vols.volumes.filter(v => !(vols.target === 'volume' && vols.current === v.id)) : [];
   // The size chosen earlier is remembered here; the program starts at its default.
@@ -1482,6 +1565,7 @@ async function loadAll(nodeId) {
   S.recs = recs;
   S.big = big;
   S.dupes = dupes;
+  S.excl = excl;
   if (dupes && dupes.running) watchDupes();
   const valid = new Set(itemsOf().map(i => i.id));
   for (const id of Array.from(S.sel)) if (!valid.has(id)) S.sel.delete(id);
@@ -1536,6 +1620,8 @@ function renderStatic() {
   applyTheme();
   $$('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.view === S.view));
   $('#appsSearch').placeholder = t('apps_search');
+  $('#histBtn').title = t('hist_title');
+  $('#histBtn').setAttribute('aria-label', t('hist_title'));
   $('#appsRefresh').title = t('apps_refresh');
   $('#appsRefresh').setAttribute('aria-label', t('apps_refresh'));
   const o = S.overview;
@@ -1810,6 +1896,7 @@ function showTooltip(tile, ev) {
     const r = S.recs.find(x => x.id === c.rec);
     html += `<div class="tt-tag"><i class="dot dot-${c.status}"></i>${esc(r ? (lang === 'th' ? r.title_th : r.title_en) : '')}</div>`;
   }
+  if (c.excluded) html += `<div class="tt-tag">${ICON.shield}${esc(t('excl_tag'))}</div>`;
   if (c.kind === 'system') html += `<div class="tt-hint">${esc(t('macos_tip'))}</div>`;
   if (c.kind === 'dir') html += `<div class="tt-hint">${esc(t('tt_click'))}</div>`;
   else if (c.kind === 'file') html += `<div class="tt-hint">${esc(t('tt_right'))}</div>`;
@@ -1932,6 +2019,8 @@ function bindTreemap() {
     if (c.kind === 'dir') entries.push({ icon: ICON.open, label: t('open_folder'), run: () => navigate(c.id) });
     entries.push({ icon: ICON.finder, label: t('reveal'), run: () => reveal(c.id) });
     if (c.rec) entries.push({ icon: ICON.tip, label: t('show_rec'), run: () => openDrawer(c.rec) });
+    if (c.excluded) entries.push({ icon: ICON.shield, label: t('excl_show'), run: showExclusions });
+    else entries.push({ icon: ICON.shield, label: t('excl_add'), run: () => exclude(c.id) });
     if (c.id != null) entries.push({ icon: ICON.spark, label: t('ai_ask_tile'), run: async () => {
       try { aiOpen(t('ai_q_tile', { x: (await api('node', { id: c.id })).path })); } catch (e) { toast(t('err_generic', { msg: e.message })); }
     } });
@@ -1967,7 +2056,9 @@ function setCheckbox(input, n, total) {
 function renderRecs() {
   const list = $('#recsList');
   list.innerHTML = '';
-  if (!S.recs.length) {
+  const unreadable = S.excl && S.excl.unreadable;
+  if (unreadable) list.append(exclusionsLost());
+  else if (!S.recs.length) {
     list.append(el('div', 'recs-empty', `<b>${esc(t('recs_empty_t'))}</b>${esc(t('recs_empty'))}`));
   }
   for (const level of ['safe', 'review']) {
@@ -2002,7 +2093,74 @@ function renderRecs() {
   if (S.big && S.overview && S.overview.target !== 'volume') list.append(bigRow());
   if (S.dupes) list.append(dupesRow());
   if (S.dupes && S.others && S.others.length) list.append(acrossRow());
+  if (S.excl && S.excl.paths.length) list.append(exclusionsRow());
   renderFoot();
+}
+
+/* Exclusions: files and folders the user never wants suggested. */
+
+function exclusionsRow() {
+  const row = el('div', 'dupes', `
+    <div class="dupes-main"><div class="rec-title">${esc(t('excl_title'))}</div><div class="dupes-note">${esc(t('excl_row', { n: nItems(S.excl.paths.length) }))}</div></div>
+    <button class="btn btn-sm">${esc(t('excl_manage'))}</button>`);
+  row.dataset.row = 'excluded';
+  $('button', row).onclick = showExclusions;
+  return row;
+}
+
+/** The list exists but cannot be read: nothing is offered until the user decides. */
+function exclusionsLost() {
+  const box = el('div', 'recs-empty', `<b>${esc(t('excl_bad_t'))}</b>${esc(t('excl_bad'))}<div><button class="btn btn-sm">${esc(t('excl_new'))}</button></div>`);
+  $('button', box).onclick = () => {
+    openModal(`
+      <h3 class="modal-title" id="modalTitle">${esc(t('excl_new_t'))}</h3>
+      <p class="modal-text">${esc(t('excl_new_d'))}</p>
+      <div class="modal-actions">
+        <button class="btn" data-close data-autofocus>${esc(t('cancel'))}</button>
+        <button class="btn btn-primary" id="confirmNewList">${esc(t('excl_new'))}</button>
+      </div>`);
+    $('#confirmNewList').onclick = async () => { closeModal(); await changeExclusions('exclusions_reset'); };
+  };
+  return box;
+}
+
+/** Change the list, then show what is offered now. False when nothing changed. */
+async function changeExclusions(cmd, args) {
+  try {
+    await api(cmd, args);
+    await loadAll(S.node ? S.node.id : 0);
+    if (S.apps) loadApps();
+    return true;
+  } catch (e) {
+    toast(errText(e));
+    return false;
+  }
+}
+
+async function exclude(id) {
+  if (await changeExclusions('exclude', { id })) toast(t('excl_added'));
+}
+
+function showExclusions() {
+  const paths = (S.excl && S.excl.paths) || [];
+  openModal(`
+    <h3 class="modal-title" id="modalTitle">${esc(t('excl_title'))}</h3>
+    <p class="modal-text">${esc(t('excl_text'))}</p>
+    ${paths.length ? `<div class="un-list">${paths.map((p, i) => `
+      <div class="excl-row">
+        <div style="min-width:0">
+          <div class="excl-name">${esc(p.name.split(/[\\/]/).filter(Boolean).pop() || p.name)}</div>
+          <div class="un-path" title="${esc(p.path)}">&lrm;${esc(p.name)}&lrm;</div>
+          <div class="item-meta">${esc([p.size == null ? '' : fmt(p.size), t('excl_since', { t: ago(p.added) })].filter(Boolean).join(' · '))}</div>
+        </div>
+        <button class="btn btn-sm" data-i="${i}">${esc(t('excl_remove'))}</button>
+      </div>`).join('')}</div>` : `<div class="recs-empty"><b>${esc(t('excl_none'))}</b></div>`}
+    <div class="modal-actions"><button class="btn btn-primary" data-close data-autofocus>${esc(t('close'))}</button></div>`, true);
+  $$('#modalBody [data-i]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    if (await changeExclusions('unexclude', { path: paths[+b.dataset.i].path })) showExclusions();
+    else b.disabled = false;
+  });
 }
 
 /* Large old files: the size they start at is the user's choice. The row is
@@ -2255,6 +2413,7 @@ function renderDrawer(r) {
         <span class="item-size">${fmt(it.size)}</span>
         ${it.id < VIRTUAL ? `<button class="icon-btn" data-act="map" title="${esc(t('show_in_map'))}" aria-label="${esc(t('show_in_map'))}">${ICON.map}</button>` : ''}
         <button class="icon-btn" data-act="reveal" title="${esc(t('reveal'))}" aria-label="${esc(t('reveal'))}">${ICON.finder}</button>
+        <button class="icon-btn" data-act="exclude" title="${esc(t('excl_add'))}" aria-label="${esc(t('excl_add'))}">${ICON.shield}</button>
       </div>`;
     $('input', row).addEventListener('change', ev => {
       ev.target.checked ? S.sel.add(it.id) : S.sel.delete(it.id);
@@ -2263,6 +2422,7 @@ function renderDrawer(r) {
     const mapBtn = $('[data-act="map"]', row);
     if (mapBtn) mapBtn.onclick = () => showInMap(it.id);
     $('[data-act="reveal"]', row).onclick = () => reveal(it.id);
+    $('[data-act="exclude"]', row).onclick = () => exclude(it.id);
     box.append(row);
   }
   box.scrollTop = scroll;
@@ -2304,7 +2464,7 @@ async function showScript() {
   try {
     script = (await api('script', { items: selectedIds(), lang })).script;
   } catch (e) {
-    toast(t('err_generic', { msg: e.message }));
+    toast(errText(e));
     return;
   }
   const pretty = script.split('\n').map(line => {
@@ -2380,7 +2540,7 @@ async function runClean(mode) {
   try {
     await api('clean', { items: selectedIds(), mode, lang });
   } catch (e) {
-    toast(t('err_generic', { msg: e.message }));
+    toast(errText(e));
     return;
   }
   modalLocked = true;
@@ -2413,8 +2573,105 @@ async function finishClean(s) {
     ${!trash && s.moved ? `<p class="modal-text">${esc(t('done_also_moved', { size: fmt(s.moved) }))}</p>` : ''}
     ${s.moved ? `<p class="modal-text">${esc(t('done_trash_note'))}</p>` : ''}
     ${errs.length ? `<p class="modal-text">${esc(t('done_errors', { n: errs.length }))}</p><div class="err-list">${errs.map(esc).join('<br>')}</div>` : ''}
+    ${s.unrecorded ? `<p class="modal-text">${esc(t('hist_unrecorded'))}</p>` : ''}
     <div class="modal-actions"><button class="btn btn-primary" data-close data-autofocus>${esc(t('close'))}</button></div>`);
   await loadAll(S.node ? S.node.id : 0);
+}
+
+/* ─── History ─────────────────────────────────────────────────── */
+
+const HIST_ITEMS = 100; // rows shown per group
+
+function histWhen(ms) {
+  return new Date(ms).toLocaleString(lang === 'th' ? 'th-TH' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function histName(r) {
+  if (r.kind === 'uninstall') return t('hist_uninstall', { name: r.name || '' });
+  if (r.kind === 'leftovers') return t('hist_leftovers');
+  return r.name ? t('hist_clean_disk', { name: r.name }) : t('hist_clean');
+}
+
+/** An app's files are named by kind; clean-up groups carry their own titles. */
+function histGroup(g) {
+  return (lang === 'th' ? g.th : g.en) || t(g.rule === 'app' ? 'un_app' : 'kind_' + g.rule);
+}
+
+/** Where it went; with both, how much went each way. */
+function histWhere(r) {
+  if (!r.freed && !r.moved) return t('hist_nothing');
+  const both = r.freed && r.moved;
+  return [['hist_gone', r.freed], ['hist_trash', r.moved]].filter(x => x[1])
+    .map(([k, size]) => t(k) + (both ? ' ' + fmt(size) : '')).join(' · ');
+}
+
+async function showHistory() {
+  let runs;
+  try { runs = await api('history'); } catch (e) { toast(errText(e)); return; }
+  const all = { freed: total(runs, r => r.freed), moved: total(runs, r => r.moved) };
+  openModal(`
+    <h3 class="modal-title" id="modalTitle">${esc(t('hist_title'))}</h3>
+    ${runs.length ? `<div class="hist-sum">${[['hist_gone', all.freed], ['hist_trash', all.moved]].map(([k, size]) =>
+      `<div><span>${esc(t(k))}</span><b>${fmt(size)}</b></div>`).join('')}</div>
+    <div class="un-list">${runs.map((r, i) => `
+      <div class="hist-run">
+        <button class="hist-head" data-run="${i}" aria-expanded="false">
+          <span class="rec-go">${ICON.chevron}</span>
+          <span class="hist-main">
+            <b>${esc(histName(r))}${r.finished ? '' : `<span class="mem-tag idle">${esc(t('hist_cut'))}</span>`}</b>
+            <small>${esc([histWhen(r.started), r.count ? nItems(r.count) : '', histWhere(r), r.errors ? t('done_errors', { n: num(r.errors) }) : ''].filter(Boolean).join(' · '))}</small>
+          </span>
+          <span class="un-size">${r.freed + r.moved ? fmt(r.freed + r.moved) : ''}</span>
+        </button>
+        <div class="hist-body" hidden></div>
+      </div>`).join('')}</div>` : `<div class="recs-empty"><b>${esc(t('hist_empty_t'))}</b>${esc(t('hist_empty'))}</div>`}
+    <p class="hist-note">${esc(t('hist_note'))}</p>
+    <div class="modal-actions">
+      ${runs.length ? `<button class="btn btn-ghost" id="histClear">${esc(t('hist_clear'))}</button>` : ''}
+      <button class="btn btn-primary" data-close data-autofocus>${esc(t('close'))}</button>
+    </div>`, true);
+  $$('#modalBody [data-run]').forEach(b => b.onclick = () => toggleRun(b, runs[+b.dataset.run]));
+  if (runs.length) $('#histClear').onclick = askClearHistory;
+}
+
+async function toggleRun(btn, r) {
+  const body = btn.nextElementSibling;
+  if (!body.innerHTML) {
+    let run;
+    try { run = await api('history_run', { id: r.id }); } catch (e) { toast(errText(e)); return; }
+    const mixed = r.freed && r.moved;
+    body.innerHTML = r.groups.map(g => {
+      const items = run.items.filter(it => it.rule === g.rule).sort((a, b) => b.size - a.size);
+      return `
+        <div class="hist-group"><span>${esc(histGroup(g))}</span><b>${fmt(g.size)}</b></div>
+        ${items.slice(0, HIST_ITEMS).map(it => `
+          <div class="hist-item">
+            <span class="un-path" title="${esc(it.path)}">&lrm;${esc(it.label ? it.label + ' · ' : '')}${esc(shortPath(it.path))}&lrm;</span>
+            ${mixed ? `<small>${esc(t(it.to === 'trash' ? 'hist_trash' : 'hist_gone'))}</small>` : ''}
+            <span>${fmt(it.size)}</span>
+          </div>`).join('')}
+        ${items.length > HIST_ITEMS ? `<div class="hist-item"><small>${esc(t('hist_more', { n: num(items.length - HIST_ITEMS) }))}</small></div>` : ''}`;
+    }).join('') + (run.errors.length ? `
+      <div class="hist-group"><span>${esc(t('done_errors', { n: num(run.errors.length) }))}</span></div>
+      <div class="err-list">${run.errors.map(x => esc(shortPath(x.path) + ': ' + x.error)).join('<br>')}</div>` : '');
+  }
+  body.hidden = !body.hidden;
+  btn.setAttribute('aria-expanded', String(!body.hidden));
+}
+
+function askClearHistory() {
+  openModal(`
+    <h3 class="modal-title" id="modalTitle">${esc(t('hist_clear_t'))}</h3>
+    <p class="modal-text">${esc(t('hist_clear_d'))}</p>
+    <div class="modal-actions">
+      <button class="btn" id="histBack" data-autofocus>${esc(t('cancel'))}</button>
+      <button class="btn btn-danger" id="confirmClear">${esc(t('hist_clear'))}</button>
+    </div>`);
+  $('#histBack').onclick = showHistory;
+  $('#confirmClear').onclick = async () => {
+    try { await api('history_clear'); } catch (e) { toast(errText(e)); }
+    showHistory();
+  };
 }
 
 /* ─── Wiring ──────────────────────────────────────────────────── */
@@ -2457,6 +2714,7 @@ function bind() {
     applyTheme(next);
   };
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme());
+  $('#histBtn').onclick = showHistory;
   $('#cancelScanBtn').onclick = () => api('cancel').catch(() => {});
   $('#upBtn').onclick = goUp;
   $('#selectSafeBtn').onclick = () => {

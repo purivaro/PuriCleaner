@@ -539,6 +539,9 @@ fn list_folder(tools: &Tools, p: &str) -> Result<String, String> {
     if let Some(&(r, l)) = st.items.get(&id) {
         out.push_str(&format!("This folder is itself cleanup item {id} in group {} [{}].\n", st.recs[r].id, level(l)));
     }
+    if st.is_excluded(tree, id) {
+        out.push_str("The user put this folder on their exclusion list: it stays, so do not suggest removing it or anything in it.\n");
+    }
     let mut kids: Vec<u32> = n.children.iter().copied().filter(|&c| !tree.node(c).is_removed() && tree.node(c).size > 0).collect();
     kids.sort_by_key(|&c| std::cmp::Reverse(tree.node(c).size));
     out.push_str("\nInside, largest first:\n");
@@ -563,6 +566,9 @@ fn list_folder(tools: &Tools, p: &str) -> Result<String, String> {
             if !parts.is_empty() {
                 line.push_str(&format!(" · holds cleanup items: {}", parts.join(", ")));
             }
+        }
+        if st.is_excluded(tree, c) {
+            line.push_str(" · excluded by the user: it stays");
         }
         out.push_str(&line);
         out.push('\n');
