@@ -252,6 +252,15 @@ pub(crate) fn excluded_why(thai: bool) -> &'static str {
     }
 }
 
+/// Why something that disappeared before its turn is not counted as removed.
+fn already_gone(thai: bool) -> &'static str {
+    if thai {
+        "ไม่พบแล้ว อาจถูกลบหรือย้ายไปก่อนหน้านี้"
+    } else {
+        "it was already gone"
+    }
+}
+
 /// Add what was just moved to the Trash to the map, item by item, so it can be
 /// deleted from there. macOS lets the Trash be read only with Full Disk Access;
 /// without it, what was `moved` (bytes, files) is added to the Trash as a whole.
@@ -1138,6 +1147,9 @@ impl App {
             // Read again before each removal: the list may have changed since
             // these items were offered, in another window of this app.
             let stays = |j: &Job| exclusions.load().map_or(true, |list| list.covers(&j.path));
+            let gone = |j: &Job| {
+                j.id < VIRTUAL && j.path.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            };
             let leave = |j: &Job, why: &str, run: &mut crate::history::Run| {
                 run.failed(&j.path.to_string_lossy(), why, 0);
                 let mut cs = lock(&status);
@@ -1148,11 +1160,16 @@ impl App {
             // System-owned items: one password prompt for all of them.
             let mut admin: Vec<&Job> = jobs.iter().filter(|j| j.action == Action::Admin).collect();
             admin.retain(|j| {
-                let stays = stays(j);
-                if stays {
-                    leave(j, excluded_why(thai), &mut run);
-                }
-                !stays
+                let why = if stays(j) {
+                    excluded_why(thai)
+                } else if gone(j) {
+                    removed.push(j.id);
+                    already_gone(thai)
+                } else {
+                    return true;
+                };
+                leave(j, why, &mut run);
+                false
             });
             if !admin.is_empty() {
                 lock(&status).current = admin[0].path.display().to_string();
@@ -1185,6 +1202,10 @@ impl App {
                 // still there and neither has changed since they were read.
                 let why = match &j.dupe {
                     _ if stays(j) => Some(excluded_why(thai)),
+                    _ if gone(j) => {
+                        removed.push(j.id);
+                        Some(already_gone(thai))
+                    }
                     None => None,
                     Some(Err(())) => Some(if thai {
                         "ไม่ได้ลบ เพราะไฟล์ที่เหมือนกันถูกเลือกให้ลบด้วย จะไม่เหลือสำเนาเลย"
@@ -1586,8 +1607,10 @@ mod dupe_tests {
         // One of them is gone before its turn comes.
         std::fs::remove_file(root.join("Movies/b.mov")).unwrap();
         let errors = clean(&app, &[id_of(&list, "a.mov"), id_of(&list, "b.mov")]);
-        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors.len() == 1 && errors[0].contains("already gone"), "{errors:?}");
         let freed = app.call("status", &json!({})).unwrap()["clean"]["freed"].clone();
+        assert_eq!(freed, list[0]["size"], "only what this clean-up removed itself");
+        assert_eq!(items(&app, "big-old").len(), 0, "neither is offered again");
 
         let app = App::with_data(Some(root.clone()), Some(data.clone()));
         let runs = app.call("history", &json!({})).unwrap();
