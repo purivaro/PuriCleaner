@@ -295,8 +295,9 @@ fn run_job(app: Option<InstalledApp>, items: Vec<Leftover>, thai: bool, inner: &
         for l in admin {
             if Path::new(&l.path).symlink_metadata().is_err() {
                 set(&|j| j.freed += l.size);
-            } else if let Err(e) = &result {
-                set(&|j| j.errors.push(format!("{}: {e}", l.path)));
+            } else {
+                let why = result.as_ref().err().map_or(crate::api::still_there(thai), String::as_str);
+                set(&|j| j.errors.push(format!("{}: {why}", l.path)));
             }
         }
     }
