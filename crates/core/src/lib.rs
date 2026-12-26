@@ -5,6 +5,8 @@ pub mod apps;
 pub mod category;
 pub mod clean;
 pub mod disk;
+pub mod exclude;
+pub mod history;
 pub mod listing;
 pub mod memory;
 pub mod rules;

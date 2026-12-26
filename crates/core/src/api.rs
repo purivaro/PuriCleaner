@@ -1,7 +1,7 @@
 //! One JSON entry point (`App::call`) shared by the desktop app and the
 //! browser server, so both front-ends speak exactly the same protocol.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -14,6 +14,8 @@ use serde_json::{json, Value};
 use crate::category::KEYS;
 use crate::clean::{self, Mode, ScriptGroup};
 use crate::dupes::Stamp;
+use crate::exclude::Exclusions;
+use crate::history::History;
 use crate::rules::{self, Action, Item, Level, Recommendation, VIRTUAL};
 use crate::scan::{self, Progress};
 use crate::sysinfo::{self, SysInfo};
@@ -54,6 +56,11 @@ pub(crate) struct State {
     across_disk: Option<String>,
     /// Smallest "large old file" in bytes, as the user chose; 0 = the default.
     big_min: u64,
+    exclusions: Exclusions,
+    /// What would be offered if it were not excluded.
+    held: Vec<Recommendation>,
+    /// The excluded files and folders that are in the tree.
+    excluded: HashSet<u32>,
 }
 
 /// What must still be true when a duplicate is removed.
@@ -71,17 +78,28 @@ impl State {
 
     /// A fresh state for a new scan. What the user chose stays.
     fn reset(&mut self) {
-        *self = State { big_min: self.big_min, ..State::default() };
+        *self = State { big_min: self.big_min, exclusions: self.exclusions.clone(), ..State::default() };
     }
 
     fn refresh(&mut self) {
         if let Some(tree) = &self.tree {
-            self.recs = rules::recommend(tree, &self.sys, self.big_min());
+            let list = self.exclusions.load();
+            // Nothing is offered while the app cannot tell what must stay.
+            let unreadable = list.is_err();
+            let list = list.unwrap_or_default();
+            self.recs = rules::recommend(tree, &self.sys, self.big_min(), &list);
             rules::add_duplicates(tree, &mut self.recs, &self.dupes);
             rules::add_across(tree, &mut self.recs, &self.across);
+            self.held = rules::hold_back(tree, &mut self.recs, |p| unreadable || list.covers(p));
+            self.excluded = list.entries.iter().filter_map(|e| tree.lookup_abs(Path::new(&e.path))).collect();
             self.items = rules::item_index(&self.recs);
             self.contains = rules::containers(tree, &self.recs);
         }
+    }
+
+    /// On the exclusion list, or inside something that is.
+    pub(crate) fn is_excluded(&self, tree: &Tree, id: u32) -> bool {
+        self.excluded.contains(&id) || tree.ancestors(id).any(|a| self.excluded.contains(&a))
     }
 
     fn item(&self, id: u32) -> Option<&Item> {
@@ -136,6 +154,8 @@ struct CleanStatus {
     moved: u64,
     current: String,
     errors: Vec<String>,
+    /// The history could not be written, so this run is not (all) in it.
+    unrecorded: bool,
 }
 
 /// What a scan covers.
@@ -190,6 +210,8 @@ pub struct App {
     mem: Mutex<crate::memory::Memory>,
     apps: crate::apps::Apps,
     ai: crate::ai::Ai,
+    exclusions: Exclusions,
+    history: History,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -218,6 +240,15 @@ pub(crate) fn still_there(thai: bool) -> &'static str {
         "ยังลบไม่หมด บางไฟล์อาจถูกใช้งานอยู่"
     } else {
         "not all of it could be removed. Some files may be in use"
+    }
+}
+
+/// Why something the user excluded was left alone.
+pub(crate) fn excluded_why(thai: bool) -> &'static str {
+    if thai {
+        "ไม่ได้ลบ เพราะอยู่ในรายการยกเว้น"
+    } else {
+        "not removed: it is on the exclusion list"
     }
 }
 
@@ -385,20 +416,28 @@ pub(crate) fn as_root(cmd: &str, thai: bool) -> Result<(), String> {
 
 impl App {
     pub fn new(single: Option<PathBuf>) -> Self {
+        Self::with_data(single, crate::exclude::data_dir())
+    }
+
+    /// `data`: the folder for what is kept between runs.
+    fn with_data(single: Option<PathBuf>, data: Option<PathBuf>) -> Self {
         let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
             .map(PathBuf::from)
             .unwrap_or_else(scan::system_root);
+        let (exclusions, history) = (Exclusions::new(data.clone()), History::new(data));
         App {
-            apps: crate::apps::Apps::new(home.clone()),
+            apps: crate::apps::Apps::new(home.clone(), exclusions.clone(), history.clone()),
             target: Arc::new(Mutex::new(single.map_or(Target::Whole, Target::Folder))),
             home,
-            state: Arc::new(Mutex::new(State::default())),
+            state: Arc::new(Mutex::new(State { exclusions: exclusions.clone(), ..State::default() })),
             prog: Arc::new(Progress::default()),
             clean: Arc::new(Mutex::new(CleanStatus::default())),
             dupe: Arc::new(Mutex::new(DupeJob::default())),
             generation: Arc::new(AtomicU64::new(0)),
             mem: Mutex::new(crate::memory::Memory::default()),
             ai: crate::ai::Ai::default(),
+            exclusions,
+            history,
         }
     }
 
@@ -420,6 +459,16 @@ impl App {
             "node" => self.node(arg_u32(args, "id").unwrap_or(0)),
             "recommendations" => Ok(json!(lock(&self.state).recs)),
             "big_min" => self.big_min(args.get("mb").and_then(Value::as_u64)),
+            "exclusions" => Ok(self.exclusions()),
+            "exclude" => self.exclude(arg_u32(args, "id").ok_or("missing id")?),
+            "unexclude" => {
+                let path = args.get("path").and_then(Value::as_str).ok_or("missing path")?;
+                self.change_exclusions(|ex| ex.remove(path))
+            }
+            "exclusions_reset" => self.change_exclusions(Exclusions::start_over),
+            "history" => Ok(self.history.list()),
+            "history_run" => self.history.run(args.get("id").and_then(Value::as_str).ok_or("missing id")?),
+            "history_clear" => self.history.clear().map(|()| json!({})),
             "dupes_start" => self.start_dupes(args.get("volume").and_then(Value::as_str)),
             "dupes_status" => Ok(self.dupes_status()),
             "dupes_stop" => {
@@ -554,6 +603,49 @@ impl App {
         Ok(json!({ "mb": st.big_min() / 1_000_000, "levels": rules::BIG_OLD_LEVELS }))
     }
 
+    /// The exclusion list, latest first, with the size of what the scan saw of it.
+    fn exclusions(&self) -> Value {
+        let st = lock(&self.state);
+        let list = self.exclusions.load();
+        let size = |path: &str| st.tree.as_ref().and_then(|t| t.lookup_abs(Path::new(path)).map(|id| t.node(id).size));
+        json!({
+            "unreadable": list.is_err(),
+            "paths": list.unwrap_or_default().entries.iter().rev().map(|e| json!({
+                "path": e.path, "name": self.short(&e.path), "added": e.added, "size": size(&e.path),
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Never offer this file or folder again, nor anything in it or around it.
+    fn exclude(&self, id: u32) -> Result<Value, String> {
+        let path = {
+            let st = lock(&self.state);
+            let tree = st.tree.as_ref().ok_or("not scanned yet")?;
+            if id >= VIRTUAL {
+                st.item(id).ok_or("unknown item")?.path.clone()
+            } else if id > 0 && (id as usize) < tree.nodes.len() && !tree.node(id).is_removed() {
+                tree.path(id).to_string_lossy().into_owned()
+            } else {
+                return Err("unknown item".into());
+            }
+        };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        self.change_exclusions(|ex| ex.add(&path, now))
+    }
+
+    fn change_exclusions(&self, change: impl FnOnce(&Exclusions) -> Result<(), String>) -> Result<Value, String> {
+        {
+            let mut st = lock(&self.state);
+            // While cleaning, the list being worked through must not change.
+            if matches!(st.phase, Phase::Scanning | Phase::Cleaning) {
+                return Err("busy".into());
+            }
+            change(&self.exclusions)?;
+            st.refresh();
+        }
+        Ok(self.exclusions())
+    }
+
     /// Look for identical files among the user's own files of the last scan.
     ///
     /// With `volume`, the files are compared with that disk instead: it is
@@ -579,7 +671,7 @@ impl App {
             return Ok(json!({ "started": false }));
         }
         let files: Vec<(u32, PathBuf)> =
-            rules::duplicate_candidates(tree, &st.recs).into_iter().map(|id| (id, tree.path(id))).collect();
+            rules::duplicate_candidates(tree, st.recs.iter().chain(&st.held)).into_iter().map(|id| (id, tree.path(id))).collect();
         let prog = Arc::new(crate::dupes::Progress::default());
         *job = DupeJob { across: other.is_some(), running: true, cancelled: false, prog: prog.clone() };
         let generation = self.generation.load(Relaxed);
@@ -803,6 +895,7 @@ impl App {
             "status": rec.map(|r| r.1),
             "rec": rec.map(|r| st.recs[r.0].id),
             "contains": st.contains.get(&id),
+            "excluded": st.is_excluded(tree, id),
             "children": if depth > 0 && !n.is_file() { self.tiles(st, tree, id, depth - 1, INNER_TILES) } else { vec![] },
         })
     }
@@ -866,6 +959,7 @@ impl App {
             "cat": KEYS[tree.dominant(id) as usize],
             "status": rec.map(|r| r.1),
             "rec": rec.map(|r| st.recs[r.0].id),
+            "excluded": st.is_excluded(tree, id),
             "whole_mac": self.whole(),
             "crumbs": crumbs,
             "children": children,
@@ -959,12 +1053,13 @@ impl App {
     fn script(&self, ids: &[u32], thai: bool) -> Result<Value, String> {
         let st = lock(&self.state);
         let tree = st.tree.as_ref().ok_or("not scanned yet")?;
+        let list = self.exclusions.load()?;
         let mut groups: Vec<ScriptGroup> = Vec::new();
         for r in &st.recs {
             let items: Vec<(String, u64)> = r
                 .items
                 .iter()
-                .filter(|it| ids.contains(&it.id))
+                .filter(|it| ids.contains(&it.id) && !list.covers(&rules::item_path(tree, it)))
                 .filter_map(|it| match st.dupe_guard(it.id, ids) {
                     None => Some((self.shell_line(tree, it), it.size)),
                     Some(Ok(g)) => Some((self.dupe_line(&g.keep, &tree.path(it.id)), it.size)),
@@ -993,18 +1088,23 @@ impl App {
             files: u64,
             action: Action,
             dupe: Option<Result<DupeGuard, ()>>,
+            label: Option<String>,
+            rule: &'static str,
+            title: [&'static str; 2],
         }
         let jobs: Vec<Job> = {
             let mut st = lock(&self.state);
             if st.phase != Phase::Ready {
                 return Err("busy".into());
             }
+            self.exclusions.load()?;
             let tree = st.tree.as_ref().ok_or("not scanned yet")?;
             let mut jobs = Vec::new();
             for &id in &ids {
                 // Only things this app itself recommended can be removed.
                 let Some(it) = st.item(id) else { continue };
-                let path = if id >= VIRTUAL { PathBuf::from(&it.path) } else { tree.path(id) };
+                let rec = &st.recs[st.items[&id].0];
+                let path = rules::item_path(tree, it);
                 if id < VIRTUAL {
                     // Never a scanned root (home, /Library, ...) or anything above one.
                     let n = tree.node(id);
@@ -1013,7 +1113,7 @@ impl App {
                     }
                 }
                 let files = if id < VIRTUAL { tree.node(id).files } else { 0 };
-                jobs.push(Job { id, path, size: it.size, files, action: it.action.clone(), dupe: st.dupe_guard(id, &ids) });
+                jobs.push(Job { id, path, size: it.size, files, action: it.action.clone(), dupe: st.dupe_guard(id, &ids), label: it.label.clone(), rule: rec.id, title: [rec.title_th, rec.title_en] });
             }
             if jobs.is_empty() {
                 return Err("nothing to clean".into());
@@ -1028,13 +1128,32 @@ impl App {
             ..Default::default()
         };
         let (state, status, home, whole_mac) = (self.state.clone(), self.clean.clone(), self.home.clone(), self.whole());
+        let target = lock(&self.target).clone();
+        let (exclusions, history) = (self.exclusions.clone(), self.history.clone());
         std::thread::spawn(move || {
+            let mut run = history.start("clean", lock(&status).mode, target.volume_name());
             let mut removed = Vec::new();
             let mut partial = Vec::new();
             let mut moved = (0u64, 0u64);
+            // Read again before each removal: the list may have changed since
+            // these items were offered, in another window of this app.
+            let stays = |j: &Job| exclusions.load().map_or(true, |list| list.covers(&j.path));
+            let leave = |j: &Job, why: &str, run: &mut crate::history::Run| {
+                run.failed(&j.path.to_string_lossy(), why, 0);
+                let mut cs = lock(&status);
+                cs.errors.push(format!("{}: {why}", j.path.display()));
+                cs.done += 1;
+            };
 
             // System-owned items: one password prompt for all of them.
-            let admin: Vec<&Job> = jobs.iter().filter(|j| j.action == Action::Admin).collect();
+            let mut admin: Vec<&Job> = jobs.iter().filter(|j| j.action == Action::Admin).collect();
+            admin.retain(|j| {
+                let stays = stays(j);
+                if stays {
+                    leave(j, excluded_why(thai), &mut run);
+                }
+                !stays
+            });
             if !admin.is_empty() {
                 lock(&status).current = admin[0].path.display().to_string();
                 let paths: Vec<PathBuf> = admin.iter().map(|j| j.path.clone()).collect();
@@ -1042,6 +1161,7 @@ impl App {
                 for j in &admin {
                     if j.path.symlink_metadata().is_err() {
                         removed.push(j.id);
+                        run.removed(j.rule, Some(j.title), &j.path.to_string_lossy(), j.label.as_deref(), j.size, "gone");
                         lock(&status).freed += j.size;
                     } else {
                         // The command can succeed and still skip files in use.
@@ -1050,6 +1170,7 @@ impl App {
                         if left < j.size {
                             partial.push((j.id, left, left_files));
                         }
+                        run.failed(&j.path.to_string_lossy(), why, j.size.saturating_sub(left));
                         let mut cs = lock(&status);
                         cs.freed += j.size.saturating_sub(left);
                         cs.errors.push(format!("{}: {why}", j.path.display()));
@@ -1063,6 +1184,7 @@ impl App {
                 // A duplicate goes only while the file it duplicates is
                 // still there and neither has changed since they were read.
                 let why = match &j.dupe {
+                    _ if stays(j) => Some(excluded_why(thai)),
                     None => None,
                     Some(Err(())) => Some(if thai {
                         "ไม่ได้ลบ เพราะไฟล์ที่เหมือนกันถูกเลือกให้ลบด้วย จะไม่เหลือสำเนาเลย"
@@ -1084,9 +1206,7 @@ impl App {
                     Some(Ok(_)) => None,
                 };
                 if let Some(why) = why {
-                    let mut cs = lock(&status);
-                    cs.errors.push(format!("{}: {why}", j.path.display()));
-                    cs.done += 1;
+                    leave(j, why, &mut run);
                     continue;
                 }
                 let result = match &j.action {
@@ -1118,6 +1238,8 @@ impl App {
                 match result {
                     Ok(()) => {
                         removed.push(j.id);
+                        let to = if to_trash { "trash" } else { "gone" };
+                        run.removed(j.rule, Some(j.title), &j.path.to_string_lossy(), j.label.as_deref(), j.size, to);
                         if to_trash {
                             moved.0 += j.size;
                             moved.1 += j.files;
@@ -1127,11 +1249,13 @@ impl App {
                         }
                     }
                     Err(e) => {
+                        let mut went = 0;
                         if j.id < VIRTUAL {
                             // Something may still have been deleted; measure what is left.
                             let (left, left_files) = scan::measure(&j.path);
                             if !to_trash {
-                                lock(&status).freed += j.size.saturating_sub(left);
+                                went = j.size.saturating_sub(left);
+                                lock(&status).freed += went;
                             }
                             if j.path.symlink_metadata().is_err() {
                                 removed.push(j.id);
@@ -1139,12 +1263,14 @@ impl App {
                                 partial.push((j.id, left, left_files));
                             }
                         }
+                        run.failed(&j.path.to_string_lossy(), &e, went);
                         lock(&status).errors.push(format!("{}: {e}", j.path.display()));
                     }
                 }
                 lock(&status).done += 1;
             }
 
+            let recorded = run.end();
             let sys = sysinfo::gather(whole_mac);
             let mut st = lock(&state);
             st.sys = sys;
@@ -1164,6 +1290,7 @@ impl App {
             st.refresh();
             st.phase = Phase::Ready;
             let mut cs = lock(&status);
+            cs.unrecorded = !recorded;
             cs.running = false;
             cs.finished = true;
             cs.current.clear();
@@ -1314,6 +1441,166 @@ mod dupe_tests {
         wait(app, "clean");
         let st = app.call("status", &json!({})).unwrap();
         st["clean"]["errors"].as_array().unwrap().iter().map(|e| e.as_str().unwrap().to_string()).collect()
+    }
+
+    /// `root` scanned by an app that remembers things in `data`.
+    fn remembering(root: &Path, data: &Path) -> App {
+        let app = App::with_data(Some(root.to_path_buf()), Some(data.to_path_buf()));
+        app.call("scan", &json!({})).unwrap();
+        wait(&app, "scan");
+        app
+    }
+
+    fn names(app: &App, rule: &str) -> Vec<String> {
+        let mut v: Vec<String> = items(app, rule).iter().map(|it| text(&it["path"]).rsplit("Movies/").next().unwrap().to_string()).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn what_the_user_excluded_is_never_offered_or_removed() {
+        let (root, data) = (temp("exclude-api"), temp("exclude-api-data"));
+        for (i, name) in ["a.mov", "b.mov", "trip/c.mov", "trip/d.mov"].iter().enumerate() {
+            big(&root.join("Movies").join(name), i as u8, 400);
+        }
+        let app = remembering(&root, &data);
+        let a = id_of(&items(&app, "big-old"), "Movies/a.mov");
+        let c = id_of(&items(&app, "big-old"), "trip/c.mov");
+        assert_eq!(names(&app, "big-old"), ["a.mov", "b.mov", "trip/c.mov", "trip/d.mov"]);
+        let left = app.call("exclude", &json!({ "id": a })).unwrap();
+        assert!(text(&left["paths"][0]["path"]).ends_with("Movies/a.mov") && left["paths"][0]["size"].as_u64().unwrap() > 0, "{left}");
+        let trip = lock(&app.state).tree.as_ref().unwrap().lookup("Movies/trip").unwrap();
+        app.call("exclude", &json!({ "id": trip })).unwrap();
+        assert_eq!(names(&app, "big-old"), ["b.mov"]);
+        let recs = app.call("recommendations", &json!({})).unwrap();
+        assert_eq!(recs[0]["size"], recs[0]["items"][0]["size"], "nor counted");
+        let node = app.call("node", &json!({ "id": trip })).unwrap();
+        assert!(node["excluded"] == true && node["children"][0]["excluded"] == true, "{node}");
+
+        // Asked for by id all the same: the caller is not trusted with this.
+        assert!(app.call("clean", &json!({ "items": [a, c], "mode": "delete", "lang": "en" })).is_err());
+        assert!(!app.call("script", &json!({ "items": [a, c] })).unwrap()["script"].as_str().unwrap().contains(".mov"));
+        for id in [json!(0), json!(9_999_999), json!(VIRTUAL)] {
+            assert!(app.call("exclude", &json!({ "id": id })).is_err(), "{id}");
+        }
+
+        // It holds after a new scan and after the app is reopened.
+        app.call("scan", &json!({})).unwrap();
+        wait(&app, "scan");
+        assert_eq!(names(&app, "big-old"), ["b.mov"]);
+        let app = remembering(&root, &data);
+        assert_eq!(names(&app, "big-old"), ["b.mov"]);
+
+        // Another window of the app adds to the list after this one offered b.
+        let b = id_of(&items(&app, "big-old"), "Movies/b.mov");
+        Exclusions::new(Some(data.clone())).add(&root.join("Movies/b.mov").to_string_lossy(), 0).unwrap();
+        assert!(!app.call("script", &json!({ "items": [b] })).unwrap()["script"].as_str().unwrap().contains("b.mov"));
+        let errors = clean(&app, &[b]);
+        assert!(errors.len() == 1 && errors[0].contains("exclusion list"), "{errors:?}");
+        assert!(root.join("Movies/b.mov").exists());
+
+        // And back again.
+        for e in app.call("exclusions", &json!({})).unwrap()["paths"].as_array().unwrap() {
+            app.call("unexclude", &json!({ "path": e["path"] })).unwrap();
+        }
+        assert_eq!(names(&app, "big-old"), ["a.mov", "b.mov", "trip/c.mov", "trip/d.mov"]);
+        let _ = (std::fs::remove_dir_all(&root), std::fs::remove_dir_all(&data));
+    }
+
+    #[test]
+    fn a_folder_that_holds_something_excluded_is_not_offered() {
+        let (root, data) = (temp("exclude-parent"), temp("exclude-parent-data"));
+        for dir in ["Dev/one", "Dev/two"] {
+            big(&root.join(dir).join("node_modules/lib/index.node"), 1, 100);
+            std::fs::write(root.join(dir).join("package.json"), "{}").unwrap();
+            age(&root.join(dir).join("package.json"), 100);
+        }
+        let app = remembering(&root, &data);
+        assert_eq!(items(&app, "idle-deps").len(), 2);
+        let inside = lock(&app.state).tree.as_ref().unwrap().lookup("Dev/one/node_modules/lib/index.node").unwrap();
+        app.call("exclude", &json!({ "id": inside })).unwrap();
+        let left = items(&app, "idle-deps");
+        assert!(left.len() == 1 && text(&left[0]["path"]).ends_with("Dev/two/node_modules"), "{left:?}");
+        let _ = (std::fs::remove_dir_all(&root), std::fs::remove_dir_all(&data));
+    }
+
+    #[test]
+    fn nothing_is_offered_while_the_exclusions_cannot_be_read() {
+        let (root, data) = (temp("exclude-bad"), temp("exclude-bad-data"));
+        big(&root.join("Movies/a.mov"), 1, 400);
+        big(&root.join("Movies/b.mov"), 2, 400);
+        let app = remembering(&root, &data);
+        let ids: Vec<u64> = items(&app, "big-old").iter().map(|it| it["id"].as_u64().unwrap()).collect();
+        app.call("exclude", &json!({ "id": ids[0] })).unwrap();
+        std::fs::write(data.join("exclusions.json"), "{\"version\":1,\"pa").unwrap();
+        let args = json!({ "items": ids, "mode": "delete" });
+        assert_eq!(app.call("clean", &args).unwrap_err(), crate::exclude::UNREADABLE);
+        assert_eq!(app.call("script", &args).unwrap_err(), crate::exclude::UNREADABLE);
+        assert_eq!(app.call("exclude", &json!({ "id": ids[1] })).unwrap_err(), crate::exclude::UNREADABLE);
+
+        let app = remembering(&root, &data);
+        assert_eq!(app.call("recommendations", &json!({})).unwrap(), json!([]));
+        assert_eq!(app.call("exclusions", &json!({})).unwrap()["unreadable"], true);
+        assert_eq!(app.call("exclusions_reset", &json!({})).unwrap()["unreadable"], false);
+        assert_eq!(items(&app, "big-old").len(), 2);
+        assert!(root.join("Movies/a.mov").exists() && root.join("Movies/b.mov").exists());
+        let _ = (std::fs::remove_dir_all(&root), std::fs::remove_dir_all(&data));
+    }
+
+    /// What a search reads must not depend on the exclusions, or a file would
+    /// be offered twice once they are lifted: alone, and as what another rule offers.
+    #[test]
+    fn a_search_made_with_exclusions_is_right_without_them() {
+        let (root, data) = (temp("exclude-dupes"), temp("exclude-dupes-data"));
+        big(&root.join("Movies/talk.mov"), 1, 400);
+        big(&root.join("Desktop/talk copy.mov"), 1, 400);
+        big(&root.join("Documents/talk copy.mov"), 1, 400);
+        big(&root.join("Downloads/setup.dmg"), 1, 400);
+        let app = remembering(&root, &data);
+        app.call("exclude", &json!({ "id": items(&app, "installers")[0]["id"] })).unwrap();
+        app.call("dupes_start", &json!({})).unwrap();
+        wait(&app, "dupes");
+        assert_eq!(items(&app, "duplicates").len(), 2);
+        app.call("exclude", &json!({ "id": id_of(&items(&app, "duplicates"), "Desktop/talk copy.mov") })).unwrap();
+        assert_eq!(items(&app, "duplicates").len(), 1, "an excluded copy is not offered either");
+        for e in app.call("exclusions", &json!({})).unwrap()["paths"].as_array().unwrap() {
+            app.call("unexclude", &json!({ "path": e["path"] })).unwrap();
+        }
+        let recs = app.call("recommendations", &json!({})).unwrap();
+        let mut ids: Vec<u64> = recs.as_array().unwrap().iter().flat_map(|r| r["items"].as_array().unwrap()).map(|it| it["id"].as_u64().unwrap()).collect();
+        let all = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!((ids.len(), all), (4, 4), "{recs}");
+        let _ = (std::fs::remove_dir_all(&root), std::fs::remove_dir_all(&data));
+    }
+
+    #[test]
+    fn a_clean_up_is_kept_in_the_history() {
+        let (root, data) = (temp("history-api"), temp("history-api-data"));
+        big(&root.join("Movies/a.mov"), 1, 400);
+        big(&root.join("Movies/b.mov"), 2, 400);
+        let app = remembering(&root, &data);
+        assert_eq!(app.call("history", &json!({})).unwrap(), json!([]));
+        let list = items(&app, "big-old");
+        // One of them is gone before its turn comes.
+        std::fs::remove_file(root.join("Movies/b.mov")).unwrap();
+        let errors = clean(&app, &[id_of(&list, "a.mov"), id_of(&list, "b.mov")]);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        let freed = app.call("status", &json!({})).unwrap()["clean"]["freed"].clone();
+
+        let app = App::with_data(Some(root.clone()), Some(data.clone()));
+        let runs = app.call("history", &json!({})).unwrap();
+        assert_eq!(runs.as_array().unwrap().len(), 1, "{runs}");
+        let r = &runs[0];
+        assert_eq!((&r["finished"], &r["mode"], &r["count"], &r["errors"]), (&json!(true), &json!("delete"), &json!(1), &json!(1)));
+        assert_eq!((&r["groups"][0]["rule"], &r["groups"][0]["size"]), (&json!("big-old"), &list[0]["size"]));
+        assert_eq!((&r["freed"], &r["moved"]), (&freed, &json!(0)), "as the clean-up itself reported");
+        let run = app.call("history_run", &json!({ "id": r["id"] })).unwrap();
+        assert!(text(&run["items"][0]["path"]).ends_with("Movies/a.mov"), "{run}");
+        app.call("history_clear", &json!({})).unwrap();
+        assert_eq!(app.call("history", &json!({})).unwrap(), json!([]));
+        let _ = (std::fs::remove_dir_all(&root), std::fs::remove_dir_all(&data));
     }
 
     #[test]

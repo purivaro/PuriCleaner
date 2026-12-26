@@ -16,6 +16,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::clean::{self, Mode};
+use crate::exclude::Exclusions;
+use crate::history::{History, Run};
 
 #[derive(Clone, Serialize)]
 pub struct Leftover {
@@ -30,6 +32,8 @@ pub struct Leftover {
     /// or install: the app's own folder (Windows), already counted in the app's size.
     pub kind: &'static str,
     pub newest: i64,
+    /// On the user's exclusion list: shown, but it stays.
+    pub excluded: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -95,6 +99,8 @@ pub struct Job {
     pub still_open: bool,
     pub cancelled: bool,
     pub errors: Vec<String>,
+    /// The history could not be written, so this is not (all) in it.
+    pub unrecorded: bool,
 }
 
 #[derive(Default)]
@@ -111,6 +117,8 @@ pub struct Apps {
     inner: Arc<Mutex<Inner>>,
     prog: Arc<Progress>,
     stop: Arc<AtomicBool>,
+    exclusions: Exclusions,
+    history: History,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -123,8 +131,8 @@ fn now() -> i64 {
 }
 
 impl Apps {
-    pub fn new(home: PathBuf) -> Self {
-        Apps { home, inner: Arc::default(), prog: Arc::default(), stop: Arc::default() }
+    pub fn new(home: PathBuf, exclusions: Exclusions, history: History) -> Self {
+        Apps { home, inner: Arc::default(), prog: Arc::default(), stop: Arc::default(), exclusions, history }
     }
 
     pub fn call(&self, cmd: &str, args: &Value) -> Result<Value, String> {
@@ -156,6 +164,19 @@ impl Apps {
         });
         if !brief {
             if let Some(l) = &i.listing {
+                let mut l = l.clone();
+                let list = self.exclusions.load();
+                let items = l.apps.iter_mut().flat_map(|a| &mut a.leftovers).chain(l.orphans.iter_mut().flat_map(|o| &mut o.items));
+                for x in items {
+                    x.excluded = list.as_ref().map_or(true, |list| list.covers(Path::new(&x.path)));
+                }
+                // What an app being removed leaves is shown whole; what is
+                // suggested on its own is not suggested if excluded.
+                for o in &mut l.orphans {
+                    o.items.retain(|x| !x.excluded);
+                    o.size = o.items.iter().map(|x| x.size).sum();
+                }
+                l.orphans.retain(|o| !o.items.is_empty());
                 v["apps"] = json!(l.apps);
                 v["orphans"] = json!(l.orphans);
             }
@@ -183,6 +204,7 @@ impl Apps {
         let want: HashSet<&str> =
             args.get("paths").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
         let thai = args.get("lang").and_then(Value::as_str) != Some("en");
+        self.exclusions.load()?;
         let mut inner = lock(&self.inner);
         if inner.job.running || inner.loading {
             return Err("busy".into());
@@ -212,9 +234,13 @@ impl Apps {
         self.stop.store(false, Relaxed);
         let (inner, stop) = (self.inner.clone(), self.stop.clone());
         let key = key.map(String::from);
+        let (exclusions, history) = (self.exclusions.clone(), self.history.clone());
         std::thread::spawn(move || {
-            run_job(app, items, thai, &inner, &stop);
+            let mut run = history.start(if app.is_some() { "uninstall" } else { "leftovers" }, "trash", app.as_ref().map(|a| a.name.as_str()));
+            run_job(app, items, thai, &inner, &stop, &exclusions, &mut run);
+            let recorded = run.end();
             let mut i = lock(&inner);
+            i.job.unrecorded = !recorded;
             // Update the list in place: measuring every app again takes a while.
             let removed_app = i.job.removed_app;
             if let Some(l) = i.listing.as_mut() {
@@ -252,30 +278,43 @@ fn spawn_list(home: PathBuf, inner: Arc<Mutex<Inner>>, prog: Arc<Progress>, mut 
     });
 }
 
-fn run_job(app: Option<InstalledApp>, items: Vec<Leftover>, thai: bool, inner: &Mutex<Inner>, stop: &AtomicBool) {
+fn run_job(app: Option<InstalledApp>, items: Vec<Leftover>, thai: bool, inner: &Mutex<Inner>, stop: &AtomicBool, exclusions: &Exclusions, run: &mut Run) {
     let set = |f: &dyn Fn(&mut Job)| f(&mut lock(inner).job);
     if let Some(a) = &app {
         // The app itself goes first: if that fails, its settings are left alone.
         match platform::remove_app(a, &|step| set(&|j| j.step = step), stop) {
-            Ok(()) => set(&|j| {
-                j.removed_app = true;
-                if cfg!(windows) {
-                    j.freed += a.size;
-                } else {
-                    j.moved += a.size;
-                }
-            }),
+            Ok(()) => {
+                run.removed("app", None, a.path.as_deref().unwrap_or(&a.name), Some(&a.name), a.size, if cfg!(windows) { "gone" } else { "trash" });
+                set(&|j| {
+                    j.removed_app = true;
+                    if cfg!(windows) {
+                        j.freed += a.size;
+                    } else {
+                        j.moved += a.size;
+                    }
+                })
+            }
             Err(e) => {
                 set(&|j| match e.as_str() {
                     "still_open" => j.still_open = true,
                     "cancelled" | "stopped" => j.cancelled = true,
                     _ => j.errors.push(e.clone()),
                 });
+                if !matches!(e.as_str(), "still_open" | "cancelled" | "stopped") {
+                    run.failed(a.path.as_deref().unwrap_or(&a.name), &e, 0);
+                }
                 return;
             }
         }
     }
     set(&|j| j.step = "remove");
+    let (stay, items): (Vec<Leftover>, Vec<Leftover>) =
+        items.into_iter().partition(|l| exclusions.load().map_or(true, |list| list.covers(Path::new(&l.path))));
+    for l in stay {
+        let why = crate::api::excluded_why(thai);
+        run.failed(&l.path, why, 0);
+        set(&|j| j.errors.push(format!("{}: {why}", l.path)));
+    }
     let (admin, user): (Vec<&Leftover>, Vec<&Leftover>) = items.iter().partition(|l| l.admin);
     for l in user {
         let p = Path::new(&l.path);
@@ -284,8 +323,14 @@ fn run_job(app: Option<InstalledApp>, items: Vec<Leftover>, thai: bool, inner: &
         }
         platform::before_trash(l);
         match clean::remove(p, Mode::Trash) {
-            Ok(()) => set(&|j| j.moved += l.size),
-            Err(e) => set(&|j| j.errors.push(format!("{}: {e}", l.path))),
+            Ok(()) => {
+                run.removed(l.kind, None, &l.path, None, l.size, "trash");
+                set(&|j| j.moved += l.size)
+            }
+            Err(e) => {
+                run.failed(&l.path, &e, 0);
+                set(&|j| j.errors.push(format!("{}: {e}", l.path)))
+            }
         }
     }
     let admin: Vec<&Leftover> = admin.into_iter().filter(|l| Path::new(&l.path).symlink_metadata().is_ok()).collect();
@@ -294,9 +339,11 @@ fn run_job(app: Option<InstalledApp>, items: Vec<Leftover>, thai: bool, inner: &
         let result = platform::remove_admin(&paths, thai);
         for l in admin {
             if Path::new(&l.path).symlink_metadata().is_err() {
+                run.removed(l.kind, None, &l.path, None, l.size, "gone");
                 set(&|j| j.freed += l.size);
             } else {
                 let why = result.as_ref().err().map_or(crate::api::still_there(thai), String::as_str);
+                run.failed(&l.path, why, 0);
                 set(&|j| j.errors.push(format!("{}: {why}", l.path)));
             }
         }
@@ -631,6 +678,8 @@ mod platform {
         // (its own app) is not taken for part of "com.google.Chrome".
         let known = known_ids();
         let mut ids: HashMap<String, usize> = known.iter().filter(|(_, alone)| *alone).map(|(id, _)| (id.clone(), ELSEWHERE)).collect();
+        // This app's own files are not left behind, even when it runs from elsewhere.
+        ids.insert(crate::exclude::APP_ID.into(), ELSEWHERE);
         ids.extend(apps.iter().enumerate().filter_map(|(i, a)| a.id.as_ref().map(|id| (id.to_ascii_lowercase(), i))));
         let mut vendors: HashSet<String> = known.iter().map(|(id, _)| id).chain(ids.keys()).map(|id| vendor(id)).collect();
         vendors.insert("com.apple".into());
@@ -669,7 +718,7 @@ mod platform {
         let measure = |c: &Cand| {
             let (size, _, newest) = crate::scan::measure_newest(&c.path);
             prog.done.fetch_add(1, Relaxed);
-            Leftover { path: c.path.to_string_lossy().into_owned(), size, sure: false, admin: c.admin, kind: c.kind, newest }
+            Leftover { path: c.path.to_string_lossy().into_owned(), size, sure: false, admin: c.admin, kind: c.kind, newest, excluded: false }
         };
         let left: Vec<Leftover> = matched.par_iter().map(|(_, _, c)| measure(c)).collect();
         for ((i, sure, _), mut l) in matched.iter().zip(left) {
@@ -970,7 +1019,7 @@ ConvertTo-Json -InputObject @($out) -Compress
             .map(|(_, p, kind, sure)| {
                 let (size, _, newest) = crate::scan::measure_newest(p);
                 let path = p.to_string_lossy().into_owned();
-                Leftover { admin: is_admin(&path), path, size, sure: *sure, kind, newest }
+                Leftover { admin: is_admin(&path), path, size, sure: *sure, kind, newest, excluded: false }
             })
             .collect();
         for ((i, ..), l) in found.iter().zip(left) {
@@ -1112,8 +1161,8 @@ mod tests {
 
     #[test]
     fn only_removes_what_it_found() {
-        let apps = Apps::new(PathBuf::from("/nonexistent"));
-        let leftover = |p: &str| Leftover { path: p.into(), size: 1, sure: true, admin: false, kind: "cache", newest: 0 };
+        let apps = Apps::new(PathBuf::from("/nonexistent"), Exclusions::default(), History::default());
+        let leftover = |p: &str| Leftover { path: p.into(), size: 1, sure: true, admin: false, kind: "cache", newest: 0, excluded: false };
         {
             let mut i = lock(&apps.inner);
             i.listing = Some(Listing {
@@ -1143,6 +1192,32 @@ mod tests {
         // A path it never listed is ignored, leaving nothing to do.
         assert!(err(json!({ "paths": ["/Users/me/Documents"] })).contains("nothing selected"));
         assert!(!lock(&apps.inner).job.running);
+    }
+
+    #[test]
+    fn what_the_user_excluded_stays_when_leftovers_are_removed() {
+        let root = crate::rules::fixtures::temp("apps-excluded");
+        let kept = root.join("com.x.y/settings.db");
+        crate::rules::fixtures::big(&kept, 1, 10);
+        let exclusions = Exclusions::new(Some(root.join("data")));
+        exclusions.add(&kept.to_string_lossy(), 0).unwrap();
+        let apps = Apps::new(root.clone(), exclusions, History::new(Some(root.join("data"))));
+        let path = root.join("com.x.y").to_string_lossy().into_owned();
+        let item = Leftover { path: path.clone(), size: 5, sure: true, admin: false, kind: "support", newest: 0, excluded: false };
+        lock(&apps.inner).listing = Some(Listing { apps: vec![], orphans: vec![Orphan { id: "com.x.y".into(), size: 5, newest: 0, items: vec![item] }] });
+        assert_eq!(apps.call("apps", &json!({})).unwrap()["orphans"], json!([]), "it holds an excluded file");
+
+        apps.call("uninstall", &json!({ "paths": [path], "lang": "en" })).unwrap();
+        while !lock(&apps.inner).job.finished {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let job = lock(&apps.inner).job.clone();
+        assert!(job.errors.len() == 1 && job.errors[0].contains("exclusion list"), "{:?}", job.errors);
+        assert!(kept.exists() && job.moved == 0);
+
+        std::fs::write(root.join("data/exclusions.json"), "{").unwrap();
+        assert_eq!(apps.call("uninstall", &json!({ "paths": [path] })).unwrap_err(), crate::exclude::UNREADABLE);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(target_os = "macos")]

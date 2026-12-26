@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
+use crate::exclude::List;
 use crate::sysinfo::SysInfo;
 use crate::tree::Tree;
 
@@ -1302,13 +1303,13 @@ pub(crate) fn user_files(tree: &Tree) -> Vec<u32> {
 }
 
 /// The biggest of the user's files that are at least `min` bytes and were
-/// last modified before `before`.
-fn big_old(tree: &Tree, min: u64, before: i64, cap: usize) -> Vec<u32> {
+/// last modified before `before`. What the user excluded takes no place among them.
+fn big_old(tree: &Tree, min: u64, before: i64, cap: usize, excluded: &List) -> Vec<u32> {
     let mut v: Vec<u32> = user_files(tree)
         .into_iter()
         .filter(|&c| {
             let n = tree.node(c);
-            n.size >= min && n.newest > 0 && n.newest < before
+            n.size >= min && n.newest > 0 && n.newest < before && !excluded.covers(&tree.path(c))
         })
         .collect();
     v.sort_by_key(|&c| std::cmp::Reverse(tree.node(c).size));
@@ -1506,7 +1507,8 @@ fn owned_by_me(_tree: &Tree, path: &std::path::Path) -> bool {
 }
 
 /// `big_min`: the smallest file, in bytes, that counts as a large old file.
-pub fn recommend(tree: &Tree, sys: &SysInfo, big_min: u64) -> Vec<Recommendation> {
+/// The rest of what is `excluded` is still in the result: see `hold_back`.
+pub fn recommend(tree: &Tree, sys: &SysInfo, big_min: u64, excluded: &List) -> Vec<Recommendation> {
     let hits = pattern_scan(tree);
     let mut claimed: HashSet<u32> = HashSet::new();
     let mut claimed_below: HashSet<u32> = HashSet::new();
@@ -1544,7 +1546,7 @@ pub fn recommend(tree: &Tree, sys: &SysInfo, big_min: u64) -> Vec<Recommendation
             BrewOld => brew_old(tree),
             UnusedApps => unused_apps(tree, sys, &mut last_used),
             UserTemp => user_temp(tree),
-            BigOld => big_old(tree, big_min, now() - BIG_OLD_DAYS * 86400, BIG_OLD_MAX),
+            BigOld => big_old(tree, big_min, now() - BIG_OLD_DAYS * 86400, BIG_OLD_MAX, excluded),
             Runtimes | RecycleBin | Hibernation | ComponentStore => vec![],
         };
 
@@ -1794,11 +1796,34 @@ pub fn add_across(tree: &Tree, recs: &mut Vec<Recommendation>, groups: &[crate::
     recs.sort_by(|a, b| (a.level == Review).cmp(&(b.level == Review)).then(b.size.cmp(&a.size)));
 }
 
+/// Where an item is on the disk.
+pub fn item_path(tree: &Tree, it: &Item) -> std::path::PathBuf {
+    if it.id >= VIRTUAL { it.path.clone().into() } else { tree.path(it.id) }
+}
+
+/// Take out of `recs` the items that must stay, and return them in groups of
+/// their own. Done last, so excluding one thing never changes what else is offered.
+pub fn hold_back(tree: &Tree, recs: &mut Vec<Recommendation>, stays: impl Fn(&std::path::Path) -> bool) -> Vec<Recommendation> {
+    let mut held = Vec::new();
+    for r in recs.iter_mut() {
+        let (out, rest): (Vec<Item>, Vec<Item>) = r.items.drain(..).partition(|it| stays(&item_path(tree, it)));
+        r.items = rest;
+        if !out.is_empty() {
+            let size = out.iter().map(|it| it.size).sum();
+            r.size -= size;
+            held.push(Recommendation { size, items: out, ..r.clone() });
+        }
+    }
+    recs.retain(|r| r.size >= MIN_RULE_SIZE);
+    recs.sort_by(|a, b| (a.level == Review).cmp(&(b.level == Review)).then(b.size.cmp(&a.size)));
+    held
+}
+
 /// Files a duplicate search may read: the user's own files that no other
 /// recommendation already covers (alone or inside a folder it lists).
-pub fn duplicate_candidates(tree: &Tree, recs: &[Recommendation]) -> Vec<u32> {
+pub fn duplicate_candidates<'a>(tree: &Tree, recs: impl IntoIterator<Item = &'a Recommendation>) -> Vec<u32> {
     let taken: HashSet<u32> = recs
-        .iter()
+        .into_iter()
         .filter(|r| r.id != BIG_OLD_RULE.id && r.id != DUPLICATES && r.id != ACROSS)
         .flat_map(|r| &r.items)
         .map(|it| it.id)
@@ -1885,12 +1910,18 @@ mod tests {
         big(&root.join("Documents/sub/deep/old.zip"), 8, 400);
         let tree = scan(&root);
         let before = now() - 180 * 86400;
-        let mut names: Vec<String> = big_old(&tree, 4 * 1024 * 1024, before, 50).iter().map(|&c| tree.rel(c)).collect();
+        let none = List::default();
+        let mut names: Vec<String> = big_old(&tree, 4 * 1024 * 1024, before, 50, &none).iter().map(|&c| tree.rel(c)).collect();
         names.sort();
         assert_eq!(names, ["Documents/sub/deep/old.zip", "Movies/old.mov"]);
         // The threshold and the cap both apply.
-        assert!(big_old(&tree, 50 * 1024 * 1024, before, 50).is_empty());
-        assert_eq!(big_old(&tree, 4 * 1024 * 1024, before, 1).len(), 1);
+        assert!(big_old(&tree, 50 * 1024 * 1024, before, 50, &none).is_empty());
+        let first = big_old(&tree, 4 * 1024 * 1024, before, 1, &none);
+        assert_eq!(first.len(), 1);
+        // An excluded file does not use up the cap: the next one takes its place.
+        let entry = |c| crate::exclude::Entry { path: tree.path(c).display().to_string(), added: 0 };
+        let next = big_old(&tree, 4 * 1024 * 1024, before, 1, &List { entries: vec![entry(first[0])] });
+        assert!(next.len() == 1 && next != first);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1900,7 +1931,7 @@ mod tests {
         big(&root.join("Downloads/setup.dmg"), 1, 400);
         big(&root.join("Movies/old.mov"), 2, 400);
         let tree = scan(&root);
-        let recs = recommend(&tree, &SysInfo::default(), BIG_OLD_MIN);
+        let recs = recommend(&tree, &SysInfo::default(), BIG_OLD_MIN, &List::default());
         let of = |rule: &str| -> Vec<String> {
             recs.iter().filter(|r| r.id == rule).flat_map(|r| &r.items).map(|it| tree.rel(it.id)).collect()
         };
@@ -1913,7 +1944,7 @@ mod tests {
     /// What `rule` offers in `root`, relative to it.
     fn offered(root: &std::path::Path, rule: &str) -> Vec<String> {
         let tree = scan(root);
-        let recs = recommend(&tree, &SysInfo::default(), BIG_OLD_MIN);
+        let recs = recommend(&tree, &SysInfo::default(), BIG_OLD_MIN, &List::default());
         let mut names: Vec<String> =
             recs.iter().filter(|r| r.id == rule).flat_map(|r| &r.items).map(|it| tree.rel(it.id)).collect();
         names.sort();
