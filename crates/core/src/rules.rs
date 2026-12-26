@@ -1099,6 +1099,8 @@ pub struct Item {
 pub enum Action {
     /// Trash or delete as the user chose.
     Remove,
+    /// Already in the Trash: deleted for good, since moving it there again frees nothing.
+    Erase,
     /// Owned by another user (root): deleted with the admin password.
     Admin,
     /// Apps always go to the Trash through Finder, which asks for a password if needed.
@@ -1149,6 +1151,12 @@ fn activity(tree: &Tree, project: u32) -> i64 {
     t
 }
 
+/// Inside a folder such as ~/.vscode, ~/.bun or ~/.local. What is there was
+/// installed for a tool to run, so "nobody has edited it" says nothing.
+fn in_hidden_folder(tree: &Tree, id: u32) -> bool {
+    tree.ancestors(id).take_while(|&a| a != tree.home_id && a != 0).any(|a| tree.node(a).name.starts_with('.'))
+}
+
 /// Walk project folders (outside ~/Library) once and collect pattern hits.
 fn pattern_scan(tree: &Tree) -> HashMap<&'static str, Vec<u32>> {
     let mut hits: HashMap<&'static str, Vec<u32>> = HashMap::new();
@@ -1188,13 +1196,13 @@ fn pattern_scan(tree: &Tree) -> HashMap<&'static str, Vec<u32>> {
             let deps = (name == "node_modules" && pflags & flag::PKG_JSON != 0)
                 || (name == "Pods" && pflags & flag::PODFILE != 0);
             if deps || name == "node_modules" {
-                if deps && activity(tree, node.parent) < idle_before {
+                if deps && activity(tree, node.parent) < idle_before && !in_hidden_folder(tree, id) {
                     hits.entry("idle-deps").or_default().push(id);
                 }
                 continue;
             }
             if node.flags & flag::PYVENV != 0 {
-                if activity(tree, node.parent) < idle_before {
+                if activity(tree, node.parent) < idle_before && !in_hidden_folder(tree, id) {
                     hits.entry("idle-venv").or_default().push(id);
                 }
                 continue;
@@ -1407,11 +1415,30 @@ fn unused_apps(tree: &Tree, sys: &SysInfo, last_used: &mut HashMap<u32, i64>) ->
 
 const TEMP_DAYS: i64 = 3;
 
+/// Nothing in it changed since `before`, and it was already there then. An
+/// archive unpacked today keeps the dates its files had when it was packed,
+/// so those dates alone do not make it old.
+fn stale(tree: &Tree, id: u32, before: i64) -> bool {
+    tree.node(id).newest < before && std::fs::symlink_metadata(tree.path(id)).is_ok_and(|md| arrived(&md) < before)
+}
+
+/// When the item itself was put where it is, or last touched there. A program
+/// cannot set this back on macOS, unlike the date of creation.
+#[cfg(unix)]
+fn arrived(md: &std::fs::Metadata) -> i64 {
+    std::os::unix::fs::MetadataExt::ctime(md)
+}
+
+#[cfg(windows)]
+fn arrived(md: &std::fs::Metadata) -> i64 {
+    md.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64)
+}
+
 #[cfg(windows)]
 fn user_temp(tree: &Tree) -> Vec<u32> {
     let before = now() - TEMP_DAYS * 86400;
     match tree.lookup("AppData/Local/Temp") {
-        Some(t) => tree.node(t).children.iter().copied().filter(|&c| tree.node(c).newest < before).collect(),
+        Some(t) => tree.node(t).children.iter().copied().filter(|&c| stale(tree, c, before)).collect(),
         None => vec![],
     }
 }
@@ -1422,7 +1449,7 @@ fn user_temp(tree: &Tree) -> Vec<u32> {
     let before = now() - TEMP_DAYS * 86400;
     let mut out = Vec::new();
     if let Some(t) = tree.lookup_abs(&dir.join("T")) {
-        out.extend(tree.node(t).children.iter().copied().filter(|&c| tree.node(c).newest < before));
+        out.extend(tree.node(t).children.iter().copied().filter(|&c| stale(tree, c, before)));
     }
     if let Some(c) = tree.lookup_abs(&dir.join("C")) {
         out.extend(tree.node(c).children.iter().copied().filter(|&k| !tree.node(k).name.starts_with("com.apple.")));
@@ -1616,7 +1643,7 @@ pub fn recommend(tree: &Tree, sys: &SysInfo, big_min: u64) -> Vec<Recommendation
             } else if let Some(a) = special_action(def.id, &path) {
                 a
             } else if owned_by_me(tree, &path) {
-                Action::Remove
+                if def.id == "trash" { Action::Erase } else { Action::Remove }
             } else {
                 Action::Admin
             };
@@ -1715,8 +1742,6 @@ pub fn add_duplicates(tree: &Tree, recs: &mut Vec<Recommendation>, groups: &[cra
     recs.sort_by(|a, b| (a.level == Review).cmp(&(b.level == Review)).then(b.size.cmp(&a.size)));
 }
 
-/// Files a duplicate search may read: the user's own files that no other
-/// recommendation already covers (alone or inside a folder it lists).
 pub const ACROSS: &str = "duplicates-across";
 
 /// Files of this tree that another disk also holds, as found by a search
@@ -1769,6 +1794,8 @@ pub fn add_across(tree: &Tree, recs: &mut Vec<Recommendation>, groups: &[crate::
     recs.sort_by(|a, b| (a.level == Review).cmp(&(b.level == Review)).then(b.size.cmp(&a.size)));
 }
 
+/// Files a duplicate search may read: the user's own files that no other
+/// recommendation already covers (alone or inside a folder it lists).
 pub fn duplicate_candidates(tree: &Tree, recs: &[Recommendation]) -> Vec<u32> {
     let taken: HashSet<u32> = recs
         .iter()
@@ -1880,6 +1907,52 @@ mod tests {
         assert_eq!(of("installers"), ["Downloads/setup.dmg"]);
         assert_eq!(of("big-old"), ["Movies/old.mov"]);
         assert!(recs.iter().find(|r| r.id == "big-old").is_some_and(|r| r.level == Review));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// What `rule` offers in `root`, relative to it.
+    fn offered(root: &std::path::Path, rule: &str) -> Vec<String> {
+        let tree = scan(root);
+        let recs = recommend(&tree, &SysInfo::default(), BIG_OLD_MIN);
+        let mut names: Vec<String> =
+            recs.iter().filter(|r| r.id == rule).flat_map(|r| &r.items).map(|it| tree.rel(it.id)).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn what_an_installed_tool_needs_is_not_an_idle_project() {
+        let root = temp("idle-tools");
+        // An editor extension, a globally installed package and a Python tool:
+        // nobody edits these, and the tool stops working without them.
+        for dir in [".vscode/extensions/x-1.0", ".bun/install/global", "Dev/old-site"] {
+            big(&root.join(dir).join("node_modules/lib/index.node"), 1, 100);
+            std::fs::write(root.join(dir).join("package.json"), "{}").unwrap();
+            age(&root.join(dir).join("package.json"), 100);
+        }
+        for dir in [".local/pipx/venvs/black", "Dev/old-script/.venv"] {
+            big(&root.join(dir).join("lib/big.so"), 2, 100);
+            std::fs::write(root.join(dir).join("pyvenv.cfg"), "").unwrap();
+            age(&root.join(dir).join("pyvenv.cfg"), 100);
+        }
+        assert_eq!(offered(&root, "idle-deps"), ["Dev/old-site/node_modules"]);
+        assert_eq!(offered(&root, "idle-venv"), ["Dev/old-script/.venv"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn something_unpacked_today_is_not_old_whatever_its_files_say() {
+        let root = temp("stale");
+        big(&root.join("unpacked/photo.bin"), 1, 400);
+        big(&root.join("report.bin"), 2, 400);
+        let tree = scan(&root);
+        let days_ago = now() - TEMP_DAYS * 86400;
+        for name in ["unpacked", "report.bin"] {
+            let id = tree.lookup(name).unwrap();
+            assert!(tree.node(id).newest < days_ago, "its own dates are old");
+            assert!(!stale(&tree, id, days_ago), "but it only just got here: {name}");
+            assert!(stale(&tree, id, now() + 60), "it is old once enough time has passed: {name}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }

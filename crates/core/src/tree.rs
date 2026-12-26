@@ -211,8 +211,11 @@ impl Tree {
         best as u8
     }
 
-    /// Drop a node from the tree (after it was deleted on disk).
+    /// Drop a node, and everything in it, from the tree (after it was deleted on disk).
     pub fn remove(&mut self, id: u32) {
+        if self.node(id).is_removed() {
+            return; // already gone, alone or with a folder above it
+        }
         let (size, files, cats, parent) = {
             let n = self.node(id);
             (n.size, n.files, n.cats, n.parent)
@@ -229,7 +232,38 @@ impl Tree {
         if parent != NONE {
             self.nodes[parent as usize].children.retain(|&c| c != id);
         }
-        self.nodes[id as usize].flags |= flag::REMOVED;
+        self.mark_removed(id);
+    }
+
+    /// Something new in folder `parent`, as one node without its contents.
+    pub fn add(&mut self, parent: u32, name: &str, is_file: bool, size: u64, files: u64, newest: i64) {
+        let id = self.nodes.len() as u32;
+        let cat = self.node(parent).cat;
+        let mut cats = [0u64; NCAT];
+        cats[cat as usize] = size;
+        self.nodes.push(Node {
+            name: name.into(),
+            parent,
+            children: Vec::new(),
+            size,
+            own: size,
+            own_count: files,
+            files,
+            newest,
+            own_newest: newest,
+            flags: if is_file { flag::FILE } else { 0 },
+            cat,
+            cats,
+        });
+        self.nodes[parent as usize].children.push(id);
+        let ups: Vec<u32> = self.ancestors(id).collect();
+        for a in ups {
+            let n = &mut self.nodes[a as usize];
+            n.size += size;
+            n.files += files;
+            n.newest = n.newest.max(newest);
+            n.cats[cat as usize] += size;
+        }
     }
 
     /// Replace a node's measured size (after a partial delete or a move into
@@ -269,5 +303,28 @@ impl Tree {
             n.flags |= flag::REMOVED;
             stack.extend(n.children.iter().copied());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::rules::fixtures::*;
+
+    #[test]
+    fn removing_a_folder_removes_what_is_in_it_once() {
+        let root = temp("tree-remove");
+        big(&root.join("a/b/one.bin"), 1, 0);
+        big(&root.join("a/two.bin"), 2, 0);
+        big(&root.join("c/three.bin"), 3, 0);
+        let mut tree = scan(&root);
+        let left = tree.node(tree.lookup("c").unwrap()).size;
+        let (a, b, one) = (tree.lookup("a").unwrap(), tree.lookup("a/b").unwrap(), tree.lookup("a/b/one.bin").unwrap());
+        tree.remove(a);
+        assert!(tree.node(b).is_removed() && tree.node(one).is_removed(), "what was inside is gone too");
+        // Both picked in one clean-up: the sizes above go down once.
+        tree.remove(one);
+        tree.remove(a);
+        assert_eq!((tree.node(0).size, tree.node(0).files), (left, 1));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

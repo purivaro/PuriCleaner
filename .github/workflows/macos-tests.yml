@@ -1,0 +1,22 @@
+# Unit tests on macOS: some of them only exist there (the Trash, permissions,
+# installed apps). Windows runs the same tests in windows-smoke.yml.
+name: macOS tests
+
+on:
+  pull_request:
+    paths: ["crates/**", ".github/workflows/macos-tests.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Unit tests
+        run: cargo test --release -p puri_core

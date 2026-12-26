@@ -263,6 +263,9 @@ svg { display: block; }
 }
 .scan-note { color: var(--text-3); font-size: 12.5px; max-width: 380px; margin-bottom: 6px; }
 .scan-error { color: var(--danger); font-size: 13px; }
+.scan-error .btn { color: var(--text); }
+.scan-screen.stopped .orbit-arc { display: none; }
+.scan-screen.stopped :is(.scan-path, .scan-stalled, .scan-note, #cancelScanBtn) { display: none; }
 
 /* ─── App layout ──────────────────────────────── */
 .app {

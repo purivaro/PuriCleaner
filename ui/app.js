@@ -315,6 +315,7 @@ const I18N = {
     note_admin: 'เป็นไฟล์ของระบบ ต้องใส่รหัสผ่านเครื่อง และจะลบถาวรเสมอ',
     note_finder: 'แอปจะถูกย้ายไปถังขยะเสมอ กู้คืนได้',
     note_command: 'ลบผ่านเครื่องมือของ Xcode (xcrun simctl) และลบถาวร',
+    note_erase: 'ไฟล์ที่อยู่ในถังขยะอยู่แล้วจะถูกลบถาวรเสมอ กู้คืนไม่ได้',
     lg_safe: 'ลบได้ปลอดภัย',
     lg_review: 'ดูก่อนลบ',
     lg_system: 'macOS และอื่น ๆ',
@@ -376,6 +377,9 @@ const I18N = {
     err_token: 'ลิงก์หมดอายุ ให้เปิดจากหน้าต่าง Terminal ที่รัน Puri Cleaner อีกครั้ง',
     err_generic: 'มีข้อผิดพลาด: {msg}',
     scan_failed: 'สแกนไม่สำเร็จ: {msg}',
+    scan_cancelled: 'ยกเลิกการสแกนแล้ว',
+    scan_stopped: 'การสแกนหยุดแล้ว',
+    scan_cancelled_kept: 'ยกเลิกการสแกนแล้ว แสดงผลของครั้งก่อน',
     retry: 'ลองใหม่',
     scanned_in: 'สแกน {files} ไฟล์ใน {sec} วินาที',
     up: 'ขึ้นไป',
@@ -648,6 +652,7 @@ const I18N = {
     note_admin: 'System files: your Mac password is needed, and they are always deleted permanently.',
     note_finder: 'Apps always go to the Trash, so you can restore them.',
     note_command: 'Removed with Xcode’s own tool (xcrun simctl), permanently.',
+    note_erase: 'What is already in the Trash is always deleted permanently and cannot be restored.',
     lg_safe: 'Safe to remove',
     lg_review: 'Review first',
     lg_system: 'macOS & other',
@@ -709,6 +714,9 @@ const I18N = {
     err_token: 'This link has expired. Open it again from the Terminal running Puri Cleaner.',
     err_generic: 'Something went wrong: {msg}',
     scan_failed: 'Scan failed: {msg}',
+    scan_cancelled: 'Scan cancelled',
+    scan_stopped: 'The scan has stopped',
+    scan_cancelled_kept: 'Scan cancelled. Showing the previous result.',
     retry: 'Try again',
     scanned_in: 'Scanned {files} files in {sec}s',
     up: 'Up',
@@ -829,7 +837,7 @@ let lang = keep('puri-lang') || ((navigator.language || 'th').startsWith('en') ?
 function t(key, vars) {
   const win = OS === 'windows' ? (I18N_WIN[lang] && I18N_WIN[lang][key]) || I18N_WIN.en[key] : null;
   let s = win || (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
-  if (vars) for (const k in vars) s = s.replace('{' + k + '}', vars[k]);
+  if (vars) for (const k in vars) s = s.replace('{' + k + '}', () => vars[k]); // a function: "$&" in a name stays as it is
   return s;
 }
 
@@ -919,6 +927,7 @@ const S = {
   spot: null,       // node id to highlight after "show in map"
   fdaHidden: false,
   firstLoad: true,
+  scanStopped: null, // text key for the scan screen's title once a scan ended without a result
   disk: { target: 'whole', id: null, name: '' },   // what the scan covers
   dupes: null,      // duplicate search: { running, ran, cancelled, stage, files, done, total }
   dupesTimer: null,
@@ -1374,9 +1383,17 @@ function askOrphans() {
   $('#confirmOrphans').onclick = () => runUninstall(null, chosen.flatMap(o => o.items.map(i => i.path)));
 }
 
+/** The scan screen while nothing is being scanned: `why` is its title, null while a scan runs. */
+function scanStopped(why) {
+  S.scanStopped = why;
+  $('#scanScreen').classList.toggle('stopped', !!why);
+  $('#scanError').hidden = !why;
+  renderStatic();
+}
+
 async function startScan() {
   showScanScreen(true);
-  $('#scanError').hidden = true;
+  scanStopped(null);
   closeDrawer();
   try {
     await api('scan');
@@ -1388,7 +1405,7 @@ async function startScan() {
 
 function showScanError(msg) {
   const box = $('#scanError');
-  box.hidden = false;
+  scanStopped('scan_stopped');
   const known = { volume_gone: 'disk_gone', volume_unreadable: 'disk_unreadable' }[msg];
   if (known) {
     // Nothing was read: do not leave the last scan's numbers on screen.
@@ -1432,12 +1449,13 @@ async function pollScan() {
     S.sel.clear();
     S.firstLoad = true;
     showScanScreen(false);
+    if (s.cancelled) toast(t('scan_cancelled_kept'));
     await loadAll(0);
   } else if (s.error) {
     showScanError(s.error);
   } else {
-    // Cancelled before anything was scanned.
-    $('#scanError').hidden = false;
+    // Cancelled, with no earlier result to go back to.
+    scanStopped('scan_cancelled');
     $('#scanError').innerHTML = '<button class="btn btn-sm" id="retryBtn">' + esc(t('retry')) + '</button>';
     $('#retryBtn').onclick = startScan;
     offerThisComputer($('#scanError'));
@@ -1509,6 +1527,7 @@ function renderStatic() {
   document.documentElement.lang = lang;
   $$('[data-i18n]').forEach(e => { e.textContent = td(e.dataset.i18n); });
   if (S.disk.target === 'volume') $('.scan-title').textContent = t('scanning_disk', { name: S.disk.name });
+  if (S.scanStopped) $('.scan-title').textContent = t(S.scanStopped);
   $('#diskBtn').hidden = S.disk.target === 'folder';
   $('#diskName').textContent = S.disk.target === 'volume' ? S.disk.name : t('this_mac');
   $('#diskBtn').title = t('disk_pick');
@@ -1867,8 +1886,7 @@ async function scanDisk(target, d) {
   AI.turn = null;
   AI.msgs = [];
   aiRender();
-  $('#scanError').hidden = true;
-  renderStatic();
+  scanStopped(null);
   showScanScreen(true);
   pollScan();
 }
@@ -2186,6 +2204,7 @@ function actionNotes(items) {
   if (kinds.has('admin') || kinds.has('admincommand')) out.push(t('note_admin'));
   if (kinds.has('finder')) out.push(t('note_finder'));
   if (kinds.has('command')) out.push(t('note_command'));
+  if (kinds.has('erase')) out.push(t('note_erase'));
   return out;
 }
 
@@ -2326,6 +2345,9 @@ function showClean() {
   const sel = selectionTotals();
   if (!sel.items) return;
   const chosen = S.recs.map(r => ({ r, s: recSelected(r) })).filter(x => x.s.n);
+  const items = S.recs.flatMap(r => r.items.filter(it => S.sel.has(it.id)));
+  // Only things already in the Trash: there is nothing to choose.
+  const erase = items.every(it => it.action.kind === 'erase');
   const reviewN = chosen.filter(x => x.r.level === 'review').length;
   const rows = chosen.map(x =>
     `<div><span><i class="dot dot-${x.r.level}"></i>${esc(recTitle(x.r))}</span><b>${fmt(x.s.size)}</b></div>`).join('');
@@ -2333,17 +2355,17 @@ function showClean() {
     <h3 class="modal-title" id="modalTitle">${esc(t('clean_title', { size: fmt(sel.size) }))}</h3>
     <div class="sum-list">${rows}</div>
     ${reviewN ? `<p class="modal-text" style="color:var(--review)">${esc(t('review_warn', { n: reviewN }))}</p>` : ''}
-    ${actionNotes(S.recs.flatMap(r => r.items.filter(it => S.sel.has(it.id)))).map(n => `<p class="modal-text">• ${esc(n)}</p>`).join('')}
-    <div>
+    ${actionNotes(items).map(n => `<p class="modal-text">• ${esc(n)}</p>`).join('')}
+    ${erase ? '' : `<div>
       <p class="modal-text" style="margin-bottom:8px">${esc(t('clean_how'))}</p>
       <div class="choice">
         <label><input type="radio" name="mode" value="trash" checked><div><b>${esc(t('mode_trash'))}</b><span>${esc(t('mode_trash_d'))}</span></div></label>
         <label><input type="radio" name="mode" value="delete"><div><b>${esc(t('mode_delete'))}</b><span>${esc(t('mode_delete_d'))}</span></div></label>
       </div>
-    </div>
+    </div>`}
     <div class="modal-actions">
       <button class="btn" data-close data-autofocus>${esc(t('cancel'))}</button>
-      <button class="btn btn-primary" id="confirmClean">${esc(t('confirm_trash'))}</button>
+      <button class="btn ${erase ? 'btn-danger' : 'btn-primary'}" id="confirmClean">${esc(t(erase ? 'confirm_delete' : 'confirm_trash'))}</button>
     </div>`);
   const btn = $('#confirmClean');
   $$('input[name="mode"]').forEach(r => r.addEventListener('change', () => {
@@ -2351,7 +2373,7 @@ function showClean() {
     btn.textContent = t(del ? 'confirm_delete' : 'confirm_trash');
     btn.className = 'btn ' + (del ? 'btn-danger' : 'btn-primary');
   }));
-  btn.onclick = () => runClean($('input[name="mode"]:checked').value);
+  btn.onclick = () => runClean(erase ? 'delete' : $('input[name="mode"]:checked').value);
 }
 
 async function runClean(mode) {

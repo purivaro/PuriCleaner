@@ -375,6 +375,7 @@ fn title(tools: &Tools, r: &Recommendation) -> String {
 fn action(a: &Action) -> &'static str {
     match a {
         Action::Remove => "moved to the Trash (or deleted, as the user chooses)",
+        Action::Erase => "deleted for good (it is already in the Trash)",
         Action::Admin => "deleted with the administrator password (owned by the system)",
         Action::Finder => "moved to the Trash by Finder",
         Action::Command { .. } => "removed by the tool that manages it",

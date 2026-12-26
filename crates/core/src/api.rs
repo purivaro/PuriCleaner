@@ -43,6 +43,8 @@ pub(crate) struct State {
     started: Option<Instant>,
     scan_ms: u64,
     error: Option<String>,
+    /// The last scan was cancelled, so it left no result of its own.
+    cancelled: bool,
     /// Result of the last duplicate search on this tree.
     dupes: Vec<crate::dupes::Group>,
     dupes_ran: bool,
@@ -208,6 +210,44 @@ fn arg_ids(args: &Value) -> Vec<u32> {
 #[cfg(not(windows))]
 pub(crate) fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// Why something is still on the disk after a command that reported no error.
+pub(crate) fn still_there(thai: bool) -> &'static str {
+    if thai {
+        "ยังลบไม่หมด บางไฟล์อาจถูกใช้งานอยู่"
+    } else {
+        "not all of it could be removed. Some files may be in use"
+    }
+}
+
+/// Add what was just moved to the Trash to the map, item by item, so it can be
+/// deleted from there. macOS lets the Trash be read only with Full Disk Access;
+/// without it, what was `moved` (bytes, files) is added to the Trash as a whole.
+fn show_in_trash(state: &Mutex<State>, trash: &Path, moved: (u64, u64)) {
+    let known: Option<(u32, std::collections::HashSet<String>)> = lock(state).tree.as_ref().and_then(|tree| {
+        let id = tree.lookup_abs(trash)?;
+        Some((id, tree.node(id).children.iter().map(|&c| tree.node(c).name.to_string()).collect()))
+    });
+    let Some((id, known)) = known else { return };
+    let Ok(dir) = std::fs::read_dir(trash) else {
+        if let Some(tree) = lock(state).tree.as_mut() {
+            let (size, files) = (tree.node(id).size, tree.node(id).files);
+            tree.set_size(id, size + moved.0, files + moved.1);
+        }
+        return;
+    };
+    let new: Vec<_> = dir
+        .flatten()
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .filter(|(name, _)| name != ".DS_Store" && !known.contains(name))
+        .map(|(name, path)| (name, path.is_file(), scan::measure_newest(&path)))
+        .collect();
+    if let Some(tree) = lock(state).tree.as_mut() {
+        for (name, is_file, (size, files, newest)) in new {
+            tree.add(id, &name, is_file, size, files, newest);
+        }
+    }
 }
 
 /// Start this same program again with administrator rights (UAC), then quit.
@@ -628,6 +668,7 @@ impl App {
             st.phase = Phase::Scanning;
             st.started = Some(Instant::now());
             st.error = None;
+            st.cancelled = false;
         }
         self.new_generation();
         self.prog.reset();
@@ -653,6 +694,15 @@ impl App {
             }
             // Time the disk walk only, not the wait for DISM / simctl.
             let ms = t0.elapsed().as_millis() as u64;
+            if prog.cancel.load(Relaxed) {
+                // A half-read map is not a result: folders in it look small
+                // and long untouched, so they would be offered for removal.
+                // An earlier result of the same target stays.
+                let mut st = lock(&state);
+                st.cancelled = true;
+                st.phase = if st.tree.is_some() { Phase::Ready } else { Phase::Idle };
+                return;
+            }
             *lock(&prog.current) = "@sysinfo".into();
             let sys = sys_job.join().unwrap_or_default();
             let mut st = lock(&state);
@@ -681,6 +731,7 @@ impl App {
             "target": { "kind": target.kind(), "id": target.path().map(|p| p.display().to_string()), "name": target.volume_name() },
             "phase": st.phase,
             "error": st.error,
+            "cancelled": st.cancelled,
             "files": self.prog.files.load(Relaxed),
             "dirs": self.prog.dirs.load(Relaxed),
             "bytes": self.prog.bytes.load(Relaxed),
@@ -857,7 +908,7 @@ impl App {
             Action::EmptyRecycleBin => "Clear-RecycleBin -Force".into(),
             Action::AdminCommand { argv } => format!("{}   # Run as administrator", argv.join(" ")),
             Action::Admin => format!("Remove-Item -LiteralPath {} -Recurse -Force   # Run as administrator", path(it.id)),
-            Action::Remove | Action::Finder => format!("Remove-Item -LiteralPath {} -Recurse -Force", path(it.id)),
+            Action::Remove | Action::Erase | Action::Finder => format!("Remove-Item -LiteralPath {} -Recurse -Force", path(it.id)),
         }
     }
 
@@ -870,7 +921,7 @@ impl App {
             Action::Admin => format!("sudo rm -rf -- {}", quote(&tree.path(it.id))),
             Action::EmptyRecycleBin => "# (Windows only)".into(),
             Action::AdminCommand { argv } => format!("sudo {}", argv.iter().map(|a| sh_quote(a)).collect::<Vec<_>>().join(" ")),
-            Action::Remove | Action::Finder => format!("rm -rf -- {}", quote(&tree.path(it.id))),
+            Action::Remove | Action::Erase | Action::Finder => format!("rm -rf -- {}", quote(&tree.path(it.id))),
         }
     }
 
@@ -992,8 +1043,16 @@ impl App {
                     if j.path.symlink_metadata().is_err() {
                         removed.push(j.id);
                         lock(&status).freed += j.size;
-                    } else if let Err(e) = &result {
-                        lock(&status).errors.push(format!("{}: {e}", j.path.display()));
+                    } else {
+                        // The command can succeed and still skip files in use.
+                        let why = result.as_ref().err().map_or(still_there(thai), String::as_str);
+                        let (left, left_files) = scan::measure(&j.path);
+                        if left < j.size {
+                            partial.push((j.id, left, left_files));
+                        }
+                        let mut cs = lock(&status);
+                        cs.freed += j.size.saturating_sub(left);
+                        cs.errors.push(format!("{}: {why}", j.path.display()));
                     }
                     lock(&status).done += 1;
                 }
@@ -1052,6 +1111,7 @@ impl App {
                             Ok(())
                         }
                     }),
+                    Action::Erase => clean::remove(&j.path, Mode::Delete),
                     _ => clean::remove(&j.path, mode),
                 };
                 let to_trash = matches!(j.action, Action::Finder) || (j.action == Action::Remove && mode == Mode::Trash);
@@ -1095,12 +1155,11 @@ impl App {
                 for (id, left, files) in partial {
                     tree.set_size(id, left, files);
                 }
-                if moved.0 > 0 {
-                    if let Some(t) = tree.lookup_abs(&home.join(".Trash")) {
-                        let (s, f) = (tree.node(t).size, tree.node(t).files);
-                        tree.set_size(t, s + moved.0, f + moved.1);
-                    }
-                }
+            }
+            if moved.0 > 0 {
+                drop(st); // measuring takes a while, and the UI keeps asking for the status
+                show_in_trash(&state, &home.join(".Trash"), moved);
+                st = lock(&state);
             }
             st.refresh();
             st.phase = Phase::Ready;
@@ -1354,6 +1413,118 @@ mod dupe_tests {
         wait(&app, "scan");
         assert!(items(&app, "duplicates").is_empty());
         assert_eq!(app.call("dupes_status", &json!({})).unwrap()["ran"], false);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A half-read map makes folders look small and untouched for years.
+    #[test]
+    fn a_cancelled_scan_is_not_shown_as_a_result() {
+        let root = temp("cancel");
+        for i in 0..3000 {
+            std::fs::create_dir_all(root.join(format!("d{}/s{i}", i % 60))).unwrap();
+        }
+        big(&root.join("Movies/talk.mov"), 1, 400);
+        let app = App::new(Some(root.clone()));
+        let cancel = |app: &App| {
+            app.call("scan", &json!({})).unwrap();
+            app.call("cancel", &json!({})).unwrap();
+            for _ in 0..600 {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                let phase = app.call("status", &json!({})).unwrap()["phase"].as_str().unwrap().to_string();
+                if phase != "scanning" {
+                    return phase;
+                }
+            }
+            panic!("the scan did not stop");
+        };
+        assert_eq!(cancel(&app), "idle", "nothing was scanned before: there is nothing to show");
+        assert!(app.call("overview", &json!({})).is_err());
+
+        // With an earlier result, that one stays, whole.
+        app.call("scan", &json!({})).unwrap();
+        wait(&app, "scan");
+        let before = app.call("overview", &json!({})).unwrap();
+        assert_eq!(app.call("status", &json!({})).unwrap()["cancelled"], false);
+        assert_eq!(cancel(&app), "ready");
+        assert_eq!(app.call("status", &json!({})).unwrap()["cancelled"], true);
+        let after = app.call("overview", &json!({})).unwrap();
+        assert_eq!((&after["files"], &after["scanned"]), (&before["files"], &before["scanned"]));
+        assert_eq!(items(&app, "big-old").len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `home` is the scanned folder, as it is for a real scan of the computer.
+    #[cfg(target_os = "macos")]
+    fn at_home(root: &Path) -> App {
+        let mut app = App::new(Some(root.to_path_buf()));
+        app.home = root.to_path_buf();
+        app.call("scan", &json!({})).unwrap();
+        wait(&app, "scan");
+        app
+    }
+
+    /// Moving something to the Trash that is already there frees nothing.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_is_in_the_trash_is_deleted_whatever_the_mode() {
+        let root = temp("trash-again");
+        big(&root.join(".Trash/old.mov"), 1, 10);
+        let app = at_home(&root);
+        let it = &items(&app, "trash")[0];
+        app.call("clean", &json!({ "items": [it["id"]], "mode": "trash", "lang": "en" })).unwrap();
+        wait(&app, "clean");
+        let st = app.call("status", &json!({})).unwrap();
+        assert!(!root.join(".Trash/old.mov").exists(), "{}", st["clean"]);
+        assert_eq!((&st["clean"]["moved"], &st["clean"]["freed"]), (&json!(0), &it["size"]));
+        assert!(items(&app, "trash").is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Without Full Disk Access the Trash cannot be listed, but what was moved
+    /// there still takes space and must not vanish from the map.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_was_moved_to_a_trash_that_cannot_be_read_still_counts() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp("trash-closed");
+        let trash = root.join(".Trash");
+        big(&root.join("Movies/talk.mov"), 1, 10);
+        std::fs::create_dir_all(&trash).unwrap();
+        let close = |mode| std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(mode)).unwrap();
+        close(0o000);
+        let app = at_home(&root);
+        let before = app.call("overview", &json!({})).unwrap()["scanned"].as_u64().unwrap();
+        show_in_trash(&app.state, &trash, (5_000_000, 2));
+        assert_eq!(app.call("overview", &json!({})).unwrap()["scanned"].as_u64().unwrap(), before + 5_000_000);
+        close(0o755);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The Trash is worth emptying most right after something was moved there.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_was_just_moved_to_the_trash_is_offered_from_there() {
+        let root = temp("trash-after");
+        big(&root.join(".Trash/old.mov"), 1, 10);
+        big(&root.join("Movies/talk.mov"), 2, 10);
+        let app = at_home(&root);
+        let before = app.call("overview", &json!({})).unwrap()["scanned"].as_u64().unwrap();
+        // What a clean-up does, without going through the real Trash.
+        big(&root.join(".Trash/new.mov"), 3, 10);
+        big(&root.join(".Trash/folder/a.bin"), 4, 10);
+        show_in_trash(&app.state, &root.join(".Trash"), (0, 0));
+        lock(&app.state).refresh();
+        let mut names: Vec<String> = items(&app, "trash").iter().map(|it| text(&it["path"]).rsplit('/').next().unwrap().to_string()).collect();
+        names.sort();
+        assert_eq!(names, ["folder", "new.mov", "old.mov"]);
+        let added: u64 = items(&app, "trash").iter().filter(|it| !text(&it["path"]).ends_with("old.mov")).map(|it| it["size"].as_u64().unwrap()).sum();
+        assert_eq!(app.call("overview", &json!({})).unwrap()["scanned"].as_u64().unwrap(), before + added);
+
+        // The new entries can be deleted from the list like any other.
+        let ids: Vec<u64> = items(&app, "trash").iter().map(|it| it["id"].as_u64().unwrap()).collect();
+        assert!(clean(&app, &ids).is_empty());
+        assert_eq!(std::fs::read_dir(root.join(".Trash")).unwrap().count(), 0);
+        assert!(root.join("Movies/talk.mov").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
