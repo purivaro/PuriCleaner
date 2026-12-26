@@ -858,10 +858,10 @@ const RULES: &[RuleDef] = &[
     RuleDef {
         id: "win-logs",
         level: Safe,
-        title: ["ล็อกเก่าของ Windows Update (CBS)", "Old Windows servicing logs (CBS)"],
+        title: ["ล็อกของ Windows Update (CBS)", "Windows servicing logs (CBS)"],
         desc: [
-            "ไฟล์ล็อกและไฟล์บีบอัดเก่าของการติดตั้งอัปเดต ไม่แตะ CBS.log ที่ใช้อยู่ ต้องใช้สิทธิ์ผู้ดูแลระบบ",
-            "Old update-servicing logs and their archives. The live CBS.log is kept. Needs administrator rights.",
+            "ทุกอย่างในโฟลเดอร์ล็อกการติดตั้งอัปเดต ยกเว้น CBS.log ที่ใช้อยู่และล็อกเก่าที่ Windows เก็บไว้ (CbsPersist_…) ต้องใช้สิทธิ์ผู้ดูแลระบบ",
+            "Everything in the update-servicing log folder except the live CBS.log and the logs Windows archived (CbsPersist_…). Needs administrator rights.",
         ],
         hint: "C:\\Windows\\Logs\\CBS",
         command: None,
