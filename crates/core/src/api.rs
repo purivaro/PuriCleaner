@@ -222,14 +222,21 @@ pub(crate) fn still_there(thai: bool) -> &'static str {
 }
 
 /// Add what was just moved to the Trash to the map, item by item, so it can be
-/// deleted from there. Nothing changes when the Trash cannot be read (macOS
-/// allows it only with Full Disk Access).
-fn show_in_trash(state: &Mutex<State>, trash: &Path) {
+/// deleted from there. macOS lets the Trash be read only with Full Disk Access;
+/// without it, what was `moved` (bytes, files) is added to the Trash as a whole.
+fn show_in_trash(state: &Mutex<State>, trash: &Path, moved: (u64, u64)) {
     let known: Option<(u32, std::collections::HashSet<String>)> = lock(state).tree.as_ref().and_then(|tree| {
         let id = tree.lookup_abs(trash)?;
         Some((id, tree.node(id).children.iter().map(|&c| tree.node(c).name.to_string()).collect()))
     });
-    let (Some((id, known)), Ok(dir)) = (known, std::fs::read_dir(trash)) else { return };
+    let Some((id, known)) = known else { return };
+    let Ok(dir) = std::fs::read_dir(trash) else {
+        if let Some(tree) = lock(state).tree.as_mut() {
+            let (size, files) = (tree.node(id).size, tree.node(id).files);
+            tree.set_size(id, size + moved.0, files + moved.1);
+        }
+        return;
+    };
     let new: Vec<_> = dir
         .flatten()
         .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
@@ -983,6 +990,7 @@ impl App {
             id: u32,
             path: PathBuf,
             size: u64,
+            files: u64,
             action: Action,
             dupe: Option<Result<DupeGuard, ()>>,
         }
@@ -1004,7 +1012,8 @@ impl App {
                         continue;
                     }
                 }
-                jobs.push(Job { id, path, size: it.size, action: it.action.clone(), dupe: st.dupe_guard(id, &ids) });
+                let files = if id < VIRTUAL { tree.node(id).files } else { 0 };
+                jobs.push(Job { id, path, size: it.size, files, action: it.action.clone(), dupe: st.dupe_guard(id, &ids) });
             }
             if jobs.is_empty() {
                 return Err("nothing to clean".into());
@@ -1022,7 +1031,7 @@ impl App {
         std::thread::spawn(move || {
             let mut removed = Vec::new();
             let mut partial = Vec::new();
-            let mut any_moved = false;
+            let mut moved = (0u64, 0u64);
 
             // System-owned items: one password prompt for all of them.
             let admin: Vec<&Job> = jobs.iter().filter(|j| j.action == Action::Admin).collect();
@@ -1110,7 +1119,8 @@ impl App {
                     Ok(()) => {
                         removed.push(j.id);
                         if to_trash {
-                            any_moved = true;
+                            moved.0 += j.size;
+                            moved.1 += j.files;
                             lock(&status).moved += j.size;
                         } else {
                             lock(&status).freed += j.size;
@@ -1146,9 +1156,9 @@ impl App {
                     tree.set_size(id, left, files);
                 }
             }
-            if any_moved {
+            if moved.0 > 0 {
                 drop(st); // measuring takes a while, and the UI keeps asking for the status
-                show_in_trash(&state, &home.join(".Trash"));
+                show_in_trash(&state, &home.join(".Trash"), moved);
                 st = lock(&state);
             }
             st.refresh();
@@ -1470,6 +1480,26 @@ mod dupe_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Without Full Disk Access the Trash cannot be listed, but what was moved
+    /// there still takes space and must not vanish from the map.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_was_moved_to_a_trash_that_cannot_be_read_still_counts() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp("trash-closed");
+        let trash = root.join(".Trash");
+        big(&root.join("Movies/talk.mov"), 1, 10);
+        std::fs::create_dir_all(&trash).unwrap();
+        let close = |mode| std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(mode)).unwrap();
+        close(0o000);
+        let app = at_home(&root);
+        let before = app.call("overview", &json!({})).unwrap()["scanned"].as_u64().unwrap();
+        show_in_trash(&app.state, &trash, (5_000_000, 2));
+        assert_eq!(app.call("overview", &json!({})).unwrap()["scanned"].as_u64().unwrap(), before + 5_000_000);
+        close(0o755);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The Trash is worth emptying most right after something was moved there.
     #[cfg(target_os = "macos")]
     #[test]
@@ -1482,7 +1512,7 @@ mod dupe_tests {
         // What a clean-up does, without going through the real Trash.
         big(&root.join(".Trash/new.mov"), 3, 10);
         big(&root.join(".Trash/folder/a.bin"), 4, 10);
-        show_in_trash(&app.state, &root.join(".Trash"));
+        show_in_trash(&app.state, &root.join(".Trash"), (0, 0));
         lock(&app.state).refresh();
         let mut names: Vec<String> = items(&app, "trash").iter().map(|it| text(&it["path"]).rsplit('/').next().unwrap().to_string()).collect();
         names.sort();
